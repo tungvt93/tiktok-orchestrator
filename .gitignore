@@ -36,3 +36,4 @@ Thumbs.db
 # Temp
 /tmp/
 *.tmp
+celerybeat-schedule*
