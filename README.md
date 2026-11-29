@@ -185,7 +185,7 @@ GET /api/health/
 |---|---|
 | `split_and_distribute_video` | Tải video → Gemini phân tích → FFmpeg cắt → Upload R2 → Enqueue distribute từng clip |
 | `distribute_video` | Tìm profile TikTok phù hợp → Gọi VPS upload (có semaphore + retry) |
-| `reset_daily_video_counters` | Reset `videos_today` cho tất cả profile (00:00 hàng ngày) |
+| `reset_daily_video_counters` | Đóng các cửa sổ upload 24h đã hết hạn (chạy mỗi giờ). Mỗi profile có cửa sổ 24h bắt đầu từ video upload đầu tiên |
 | `reset_gemini_usage_counters` | Reset `daily_usage_count` cho Gemini API key (00:03 hàng ngày) |
 | `cleanup_r2_daily` | Xóa toàn bộ clip cũ trên R2 (00:06 hàng ngày) |
 

@@ -25,8 +25,9 @@ def upload_to_vps(vps, profile_name, video_url):
             f"{vps.api_endpoint}/api/upload-profile",
             json={"profile_name": profile_name, "video_url": video_url},
             headers=headers,
-            timeout=30,
+            timeout=600,  # Allow up to 10 minutes for full 3-5 min VPS upload
         )
+
         response.raise_for_status()
         return True, ""
     except requests.Timeout:

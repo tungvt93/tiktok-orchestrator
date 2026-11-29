@@ -101,6 +101,7 @@ CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = "UTC"
 CELERY_TASK_TRACK_STARTED = True
 CELERY_TASK_TIME_LIMIT = 60 * 5  # 5 minutes hard limit per task
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 
 # Redis (general purpose)
 REDIS_URL = config("REDIS_URL", default="redis://localhost:6379/0")
@@ -114,6 +115,13 @@ R2_PUBLIC_DOMAIN = config("R2_PUBLIC_DOMAIN", default="")
 
 # Application Settings
 UPLOAD_COOLDOWN_MINUTES = config("UPLOAD_COOLDOWN_MINUTES", default=10, cast=int)
+VPS_SLOT_HOLD_SECONDS = config("VPS_SLOT_HOLD_SECONDS", default=300, cast=int)
+VPS_MAX_CONCURRENT_UPLOADS = config("VPS_MAX_CONCURRENT_UPLOADS", default=3, cast=int)
+ORCHESTRATOR_URL = config("ORCHESTRATOR_URL", default="http://127.0.0.1:8000")
+
+# Media files (downloads)
+MEDIA_URL = "/downloads/"
+MEDIA_ROOT = BASE_DIR / "downloads"
 
 # REST Framework
 REST_FRAMEWORK = {

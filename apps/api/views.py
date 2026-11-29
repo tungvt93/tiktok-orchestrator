@@ -93,15 +93,11 @@ def webhook_video(request):
             status=status.HTTP_200_OK,
         )
 
-    # Enqueue appropriate task based on video type
-    if is_short:
-        from apps.core.tasks.distribute import distribute_video
-        distribute_video.delay(str(video.id))
-        task_name = "distribution"
-    else:
-        from apps.core.tasks.split import split_and_distribute_video
-        split_and_distribute_video.delay(str(video.id))
-        task_name = "splitting + distribution"
+    # Tạm thời comment download & render:
+    # Tất cả video (ngắn hay dài) đều gửi thẳng link YouTube sang VPS cho profile upload trực tiếp (không tải về, không render)
+    from apps.core.tasks.distribute import distribute_video
+    distribute_video.delay(str(video.id))
+    task_name = "direct distribution (no download, no render)"
 
     return Response(
         {"status": "accepted", "message": f"Video queued for {task_name}"},

@@ -14,13 +14,16 @@ app.conf.imports = (
     "apps.core.tasks.distribute",
     "apps.core.tasks.reset",
     "apps.core.tasks.split",
+    "apps.core.tasks.fetch_videos",
+    "apps.core.tasks.local_batch",
+    "apps.core.tasks.shorts_batch",
 )
 
 # Periodic tasks (Celery Beat)
 app.conf.beat_schedule = {
     "reset-daily-video-counters": {
         "task": "apps.core.tasks.reset.reset_daily_video_counters",
-        "schedule": crontab(hour=0, minute=0),
+        "schedule": crontab(minute=0),  # hourly: close expired 24h upload windows
     },
     "reset-gemini-usage-counters": {
         "task": "apps.core.tasks.reset.reset_gemini_usage_counters",
@@ -30,4 +33,9 @@ app.conf.beat_schedule = {
         "task": "apps.core.tasks.reset.cleanup_r2_daily",
         "schedule": crontab(hour=0, minute=6),
     },
+    "check-daily-shorts-distribution": {
+        "task": "apps.core.tasks.shorts_batch.check_and_run_daily_shorts_distribution",
+        "schedule": crontab(minute="*"),  # Run every minute to match scheduled upload_time
+    },
 }
+

@@ -114,3 +114,30 @@ def cleanup_old_clips(bucket: str | None = None, key_prefix: str = "clips") -> i
 
     logger.info("R2 cleanup complete: %d total objects deleted from %s/%s/", deleted, bucket, key_prefix)
     return deleted
+
+
+def delete_object(key: str, bucket: str | None = None) -> bool:
+    """
+    Delete a single object from R2 by its key.
+
+    Used after a local-batch video has been successfully uploaded to TikTok
+    to free up R2 storage immediately.
+
+    Args:
+        key: The full R2 object key (e.g. "local-batch/video_001.mp4").
+        bucket: R2 bucket name (defaults to settings.R2_BUCKET_NAME).
+
+    Returns:
+        True if deleted successfully, False on error.
+    """
+    if bucket is None:
+        bucket = getattr(settings, "R2_BUCKET_NAME", "tiktok-clips")
+
+    try:
+        r2 = _get_r2_client()
+        r2.delete_object(Bucket=bucket, Key=key)
+        logger.info("Deleted R2 object: %s/%s", bucket, key)
+        return True
+    except Exception as exc:
+        logger.warning("Failed to delete R2 object %s/%s: %s", bucket, key, exc)
+        return False

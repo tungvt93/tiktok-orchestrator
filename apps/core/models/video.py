@@ -21,6 +21,13 @@ class Video(models.Model):
         on_delete=models.CASCADE,
         related_name="videos",
     )
+    topic = models.ForeignKey(
+        "core.Topic",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="videos",
+    )
     uploaded_to_profile = models.ForeignKey(
         "core.TikTokProfile",
         on_delete=models.SET_NULL,

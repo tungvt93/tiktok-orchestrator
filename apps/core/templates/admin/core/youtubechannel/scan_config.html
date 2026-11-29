@@ -1,0 +1,68 @@
+{% extends "admin/base_site.html" %}
+
+{% block extrahead %}
+{{ block.super }}
+<script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+<link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
+<script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
+<script>
+  $(document).ready(function() {
+    $('#topic_ids').select2({
+      placeholder: "Chọn các chủ đề (Topics)...",
+      allowClear: true,
+      width: '350px'
+    });
+  });
+</script>
+{% endblock %}
+
+{% block content %}
+<form action="." method="post">
+    {% csrf_token %}
+    <p>Bạn đã chọn các kênh YouTube sau để quét:</p>
+    <ul style="margin-bottom: 25px; line-height: 1.6;">
+        {% for item in channels_with_capacity %}
+            <li>
+                <strong>{{ item.instance.name }}</strong> ({{ item.instance.channel_id }}) <br>
+                <span style="color:#666;">Chủ đề: {{ item.topic_name }} | Sức chứa TikTok còn trống hôm nay: </span>
+                <strong style="color: {% if item.remaining_capacity > 0 %}#268bd2{% else %}#ba2121{% endif %};">
+                    {{ item.remaining_capacity }} video
+                </strong>
+            </li>
+        {% endfor %}
+    </ul>
+
+    <div class="form-row" style="margin-bottom: 20px;">
+        <label for="max_videos" style="display:inline-block; width:220px; font-weight:bold;">Số video tối đa muốn tải (mỗi kênh):</label>
+        <input type="number" name="max_videos" id="max_videos" value="{{ default_max_videos }}" min="1" required style="padding:5px; width:100px;">
+        <p class="help" style="margin-left:220px; margin-top:5px; color:#666;">Số lượng video mới nhất cần quét trên mỗi kênh. Hệ thống sẽ tự động giới hạn lại nếu tổng sức chứa trống còn lại của các Profile thuộc Topic đó thấp hơn con số này.</p>
+    </div>
+
+    <div class="form-row" style="margin-bottom: 20px;">
+        <label for="min_views" style="display:inline-block; width:220px; font-weight:bold;">Lượt xem tối thiểu (Views):</label>
+        <input type="number" name="min_views" id="min_views" value="10000" min="0" required style="padding:5px; width:150px;">
+        <p class="help" style="margin-left:220px; margin-top:5px; color:#666;">Chỉ tải và xử lý các video có số lượt xem lớn hơn hoặc bằng con số này.</p>
+    </div>
+
+    <div class="form-row" style="margin-bottom: 20px;">
+        <label for="topic_ids" style="display:inline-block; width:220px; font-weight:bold; vertical-align:top;">Chủ đề (Topics):</label>
+        <select name="topic_ids" id="topic_ids" multiple style="padding:5px; width:350px; height:150px;">
+            {% for topic in topics %}
+                <option value="{{ topic.id }}">{{ topic.name }}</option>
+            {% endfor %}
+        </select>
+        <p class="help" style="margin-left:220px; margin-top:5px; color:#666;">Chọn một hoặc nhiều chủ đề (nhấn giữ Ctrl/Cmd để chọn nhiều). Nếu không chọn chủ đề nào, hệ thống sẽ sử dụng chủ đề mặc định của từng kênh YouTube.</p>
+    </div>
+
+    <div class="form-row" style="margin-bottom: 20px;">
+        <label for="upload_to_r2" style="display:inline-block; width:220px; font-weight:bold;">Tải lên Cloudflare R2:</label>
+        <input type="checkbox" name="upload_to_r2" id="upload_to_r2" value="true" checked style="vertical-align: middle;">
+        <span style="vertical-align: middle; margin-left: 5px; color:#666;">(Nếu bỏ chọn, video đã render sẽ được lưu cục bộ trong thư mục 'downloads' của dự án thay vì tải lên R2)</span>
+    </div>
+
+    <div class="submit-row" style="margin-top: 30px; padding:15px 0; border-top:1px solid #ccc;">
+        <input type="submit" value="Bắt đầu xử lý" class="default" style="background:#417690; color:white; padding:10px 20px; border:none; cursor:pointer; font-weight:bold; border-radius:4px;">
+        <a href="../" class="closelink" style="margin-left:20px; color:#ba2121; text-decoration:none; font-weight:bold;">Hủy bỏ</a>
+    </div>
+</form>
+{% endblock %}

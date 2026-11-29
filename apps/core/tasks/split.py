@@ -22,17 +22,13 @@ logger = logging.getLogger(__name__)
 @shared_task(bind=True, max_retries=6, default_retry_delay=120)
 def split_and_distribute_video(self, video_id: str):
     """
-    Download a long YouTube video, split it into short clips, and distribute.
-
-    Pipeline:
-    1. Download video from YouTube (yt-dlp)
-    2. Select Gemini API key from pool
-    3. Analyze video → highlight timestamps
-    4. Cut clips with FFmpeg
-    5. Create child Video records
-    6. Enqueue distribute_video for each child
-    7. Mark original video as SPLIT
+    Download video, render without splitting, and distribute locally.
+    (Note: Splitting and R2 upload temporarily disabled per requirement)
     """
+    from apps.core.tasks.fetch_videos import render_and_distribute_video
+    logger.info("Bypassing split logic for video %s. Delegating to render_and_distribute_video (local).", video_id)
+    render_and_distribute_video.delay(video_id, upload_to_r2=False)
+    return
     try:
         video = Video.objects.get(id=video_id)
     except Video.DoesNotExist:
@@ -127,6 +123,7 @@ def split_and_distribute_video(self, video_id: str):
                 defaults={
                     "video_url": r2_url,
                     "youtube_channel": video.youtube_channel,
+                    "topic": video.topic,
                     "status": Video.Status.PENDING,
                     "parent_video": video,
                     "part_number": clip["clip_index"],

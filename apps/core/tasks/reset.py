@@ -10,14 +10,16 @@ from apps.core.services.r2_storage import cleanup_old_clips
 @shared_task
 def reset_daily_video_counters():
     """
-    Reset videos_today to 0 for all TikTok profiles.
+    Reset the counters of profiles whose 24h upload window has closed.
 
-    Runs daily at midnight via Celery Beat cron.
-    Fallback: distributor.find_best_profile() also detects stale counters
-    inline when last_upload_at.date() != today.
+    Each profile's window starts at its first upload and closes 24h later.
+    Runs hourly via Celery Beat. Reservations also ignore closed windows, so
+    this job only keeps stored values and the admin display tidy.
     """
-    updated = TikTokProfile.objects.exclude(videos_today=0).update(videos_today=0)
-    return f"Reset {updated} profile counters"
+    from apps.core.services.capacity import expire_closed_windows
+
+    updated = expire_closed_windows()
+    return f"Expired {updated} profile upload windows"
 
 
 @shared_task
@@ -49,7 +51,7 @@ def cleanup_r2_daily():
 BEAT_SCHEDULE = {
     "reset-daily-video-counters": {
         "task": "apps.core.tasks.reset.reset_daily_video_counters",
-        "schedule": crontab(hour=0, minute=0),
+        "schedule": crontab(minute=0),  # hourly: close expired 24h upload windows
     },
     "reset-gemini-usage-counters": {
         "task": "apps.core.tasks.reset.reset_gemini_usage_counters",

@@ -5,9 +5,10 @@ from celery import shared_task
 from django.utils import timezone
 
 from apps.core.models.video import Video
+from apps.core.services.capacity import release_upload_slot
 from apps.core.services.distributor import find_best_profile
 from apps.core.services.vps_client import upload_to_vps
-from apps.core.services.vps_semaphore import acquire, release
+from apps.core.services.vps_semaphore import acquire, release, acquire_profile_lock, release_profile_lock
 
 logger = logging.getLogger(__name__)
 
@@ -40,11 +41,12 @@ def distribute_video(self, video_id, tried_profile_ids=None):
                 return
 
             channel = video.youtube_channel
-            # Channel has no topic assigned yet — retry later
-            if channel.topic is None:
+            # Prioritize video-specific topic (from manual scan) over channel default topic
+            topic = video.topic or channel.topic
+            if topic is None:
                 if self.request.retries >= self.max_retries:
                     video.status = Video.Status.FAILED
-                    video.error_log = "Channel has no topic assigned after max retries"
+                    video.error_log = "Video/Channel has no topic assigned after max retries"
                     video.save(update_fields=["status", "error_log"])
                     return
                 # We will raise retry outside the transaction or roll back
@@ -64,10 +66,10 @@ def distribute_video(self, video_id, tried_profile_ids=None):
     if raise_retry_topic:
         raise self.retry(kwargs={"tried_profile_ids": tried_profile_ids})
 
-    # Find the best matching profile
-    profile = find_best_profile(channel.topic, exclude_profile_ids=tried_profile_ids)
+    # Find AND reserve the best matching profile (profile + VPS daily limits checked atomically)
+    reservation = find_best_profile(topic, exclude_profile_ids=tried_profile_ids)
 
-    if profile is None:
+    if reservation is None:
         # Reset status to PENDING before retrying
         if self.request.retries >= self.max_retries:
             video.status = Video.Status.FAILED
@@ -77,18 +79,32 @@ def distribute_video(self, video_id, tried_profile_ids=None):
             )
             video.save(update_fields=["status", "error_log"])
             return
-        
+
         video.status = Video.Status.PENDING
         video.save(update_fields=["status"])
         raise self.retry(kwargs={"tried_profile_ids": tried_profile_ids})
 
+    profile = reservation.profile
+
     # Acquire VPS concurrency slot
     vps_id = str(profile.vps.id)
-    if not acquire(vps_id):
+    profile_id = str(profile.id)
+    acquired, slot_token = acquire(vps_id, max_slots=profile.vps.max_concurrent_uploads)
+    if not acquired:
+        release_upload_slot(reservation)
         logger.info("VPS %s at capacity, retrying in 60s for video %s.", vps_id, video.video_id)
         video.status = Video.Status.PENDING
         video.save(update_fields=["status"])
         raise self.retry(kwargs={"tried_profile_ids": tried_profile_ids}, countdown=60)
+
+    # Lock profile to prevent simultaneous uploads on the same profile
+    if not acquire_profile_lock(profile_id):
+        release(vps_id, slot_token)
+        release_upload_slot(reservation)
+        logger.info("Profile %s busy, retrying in 30s for video %s.", profile.profile_name, video.video_id)
+        video.status = Video.Status.PENDING
+        video.save(update_fields=["status"])
+        raise self.retry(kwargs={"tried_profile_ids": tried_profile_ids}, countdown=30)
 
     try:
         success, error = upload_to_vps(
@@ -96,15 +112,19 @@ def distribute_video(self, video_id, tried_profile_ids=None):
             profile.profile_name,
             video.video_url,
         )
-    finally:
-        release(vps_id)
+    except Exception as exc:
+        release(vps_id, slot_token)
+        release_profile_lock(profile_id)
+        release_upload_slot(reservation)
+        raise exc
+
+    if not success:
+        release(vps_id, slot_token)
+        release_profile_lock(profile_id)
+        release_upload_slot(reservation)
 
     if success:
-        # Update profile counters
-        profile.videos_today += 1
-        profile.last_upload_at = timezone.now()
-        profile.save(update_fields=["videos_today", "last_upload_at"])
-
+        # Counters were already incremented by reserve_upload_slot(); only mark the video.
         # Mark video as uploaded
         video.status = Video.Status.UPLOADED
         video.uploaded_to_profile = profile
@@ -120,11 +140,18 @@ def distribute_video(self, video_id, tried_profile_ids=None):
         video.status = Video.Status.FAILED
         video.save(update_fields=["retry_count", "error_log", "status"])
 
-        # Clean up local video file
+        # Clean up local video file (only if it is not in the project's 'downloads' folder)
         import os
+        from django.conf import settings
         try:
-            if os.path.exists(video.video_url):
+            downloads_dir = os.path.join(settings.BASE_DIR, "downloads")
+            is_in_downloads = False
+            if video.video_url:
+                is_in_downloads = os.path.abspath(video.video_url).startswith(os.path.abspath(downloads_dir))
+            
+            if video.video_url and os.path.exists(video.video_url) and not is_in_downloads:
                 os.remove(video.video_url)
+                logger.debug("Cleaned up temp video path: %s", video.video_url)
         except OSError:
             pass
         

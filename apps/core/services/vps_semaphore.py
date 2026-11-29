@@ -1,96 +1,152 @@
-"""VPS concurrency semaphore — limits simultaneous uploads per VPS via Redis."""
+"""VPS & Profile concurrency semaphore — limits simultaneous uploads per VPS and profile via Redis."""
 import logging
+import uuid
 
 import redis
 from django.conf import settings
 
 logger = logging.getLogger(__name__)
 
-# Lua script for atomic acquire: INCR → check ≤ max → DECR if full
+# Lua script for atomic acquire of independent slot key
 _ACQUIRE_SCRIPT = """
-local key = KEYS[1]
+local pattern = KEYS[1]
+local slot_key = KEYS[2]
 local max_slots = tonumber(ARGV[1])
 local ttl = tonumber(ARGV[2])
 
-local current = redis.call('INCR', key)
-if current <= max_slots then
-    redis.call('EXPIRE', key, ttl)
+local keys = redis.call('KEYS', pattern)
+if #keys < max_slots then
+    redis.call('SET', slot_key, 1, 'EX', ttl)
     return 1
 else
-    redis.call('DECR', key)
     return 0
 end
 """
 
-# Lua script for atomic release
-_RELEASE_SCRIPT = """
-local key = KEYS[1]
-local current = redis.call('GET', key)
-if current and tonumber(current) > 0 then
-    return redis.call('DECR', key)
-else
-    redis.call('DEL', key)
-    return 0
-end
-"""
+DEFAULT_HOLD_SECONDS = 600  # 10 minutes default hold time per slot
 
-VPS_MAX_CONCURRENT_UPLOADS = 3
-SEMAPHORE_TTL = 1800  # 30 minutes — prevents deadlock if worker crashes
 
 
 def _get_redis():
     """Get a Redis connection from the configured URL."""
-    return redis.Redis.from_url(settings.REDIS_URL)
+    redis_url = getattr(settings, "REDIS_URL", "redis://127.0.0.1:6379/0")
+    if "redis:6379" in redis_url:
+        redis_url = redis_url.replace("redis:6379", "127.0.0.1:6379")
+    return redis.Redis.from_url(redis_url)
 
 
-def _semaphore_key(vps_id: str) -> str:
-    """Build the Redis key for a VPS semaphore."""
-    return f"vps:{vps_id}:active_uploads"
 
-
-def acquire(vps_id: str, max_slots: int | None = None) -> bool:
+def acquire(
+    vps_id: str,
+    max_slots: int | None = None,
+    hold_seconds: int | None = None,
+) -> tuple[bool, str | None]:
     """
     Try to acquire an upload slot on a VPS.
 
     Args:
         vps_id: UUID string of the VPS.
-        max_slots: Max concurrent uploads (default 3).
+        max_slots: Max concurrent uploads per VPS (default from settings or 1).
+        hold_seconds: Holding duration in seconds (default from settings or 300s).
 
     Returns:
-        True if a slot was acquired, False if VPS is at capacity.
+        tuple[bool, str | None]: (True, slot_token) if slot acquired, (False, None) if VPS at capacity.
     """
     if max_slots is None:
-        max_slots = VPS_MAX_CONCURRENT_UPLOADS
+        max_slots = getattr(settings, "VPS_MAX_CONCURRENT_UPLOADS", 1)
 
-    r = _get_redis()
-    result = r.eval(_ACQUIRE_SCRIPT, 1, _semaphore_key(vps_id), max_slots, SEMAPHORE_TTL)
+    if hold_seconds is None:
+        hold_seconds = getattr(settings, "VPS_SLOT_HOLD_SECONDS", DEFAULT_HOLD_SECONDS)
 
-    if result == 1:
-        logger.debug("VPS %s: slot acquired", vps_id)
-        return True
-    else:
-        logger.debug("VPS %s: at capacity (%s slots)", vps_id, max_slots)
-        return False
+    token = uuid.uuid4().hex
+    pattern = f"vps:{vps_id}:slot:*"
+    slot_key = f"vps:{vps_id}:slot:{token}"
+
+    try:
+        r = _get_redis()
+        result = r.eval(_ACQUIRE_SCRIPT, 2, pattern, slot_key, max_slots, hold_seconds)
+
+        if result == 1:
+            logger.debug("VPS %s: slot acquired (token: %s, hold: %ss)", vps_id, token, hold_seconds)
+            return True, token
+        else:
+            logger.debug("VPS %s: at capacity (%s slots active)", vps_id, max_slots)
+            return False, None
+    except Exception as exc:
+        logger.warning("Redis error acquiring VPS semaphore for VPS %s: %s", vps_id, exc)
+        # Fallback: if Redis is unavailable, allow progress but log warning
+        return True, token
 
 
-def release(vps_id: str) -> int:
+def release(vps_id: str, token: str | None = None) -> bool:
     """
-    Release an upload slot on a VPS.
+    Release an upload slot on a VPS early (e.g. on immediate API failure).
 
     Args:
         vps_id: UUID string of the VPS.
+        token: Specific slot token to release. If None, releases any active slot.
 
     Returns:
-        New count after decrement (0 if key was deleted).
+        True if slot was deleted/released, False otherwise.
     """
-    r = _get_redis()
-    result = r.eval(_RELEASE_SCRIPT, 1, _semaphore_key(vps_id))
-    logger.debug("VPS %s: slot released, count now %s", vps_id, result)
-    return result
+    try:
+        r = _get_redis()
+        if token:
+            slot_key = f"vps:{vps_id}:slot:{token}"
+            deleted = r.delete(slot_key)
+            logger.debug("VPS %s: slot token %s released (deleted: %s)", vps_id, token, deleted)
+            return bool(deleted)
+        else:
+            keys = r.keys(f"vps:{vps_id}:slot:*")
+            if keys:
+                r.delete(keys[0])
+                logger.debug("VPS %s: released 1 slot key early", vps_id)
+                return True
+            return False
+    except Exception as exc:
+        logger.warning("Redis error releasing VPS semaphore for VPS %s: %s", vps_id, exc)
+        return False
 
 
 def get_active_count(vps_id: str) -> int:
     """Return current active upload count for a VPS (for monitoring)."""
-    r = _get_redis()
-    val = r.get(_semaphore_key(vps_id))
-    return int(val) if val else 0
+    try:
+        r = _get_redis()
+        keys = r.keys(f"vps:{vps_id}:slot:*")
+        return len(keys)
+    except Exception:
+        return 0
+
+
+def is_profile_busy(profile_id: str) -> bool:
+    """Check if a TikTok profile is currently in an active upload session."""
+    try:
+        r = _get_redis()
+        return bool(r.exists(f"profile:{profile_id}:busy"))
+    except Exception:
+        return False
+
+
+def acquire_profile_lock(profile_id: str, hold_seconds: int | None = None) -> bool:
+    """Lock a TikTok profile during an active upload session."""
+    if hold_seconds is None:
+        hold_seconds = getattr(settings, "VPS_SLOT_HOLD_SECONDS", DEFAULT_HOLD_SECONDS)
+    try:
+        r = _get_redis()
+        key = f"profile:{profile_id}:busy"
+        acquired = r.set(key, 1, ex=hold_seconds, nx=True)
+        return bool(acquired)
+    except Exception as exc:
+        logger.warning("Redis error locking profile %s: %s", profile_id, exc)
+        return True
+
+
+def release_profile_lock(profile_id: str) -> bool:
+    """Release a TikTok profile lock early."""
+    try:
+        r = _get_redis()
+        key = f"profile:{profile_id}:busy"
+        deleted = r.delete(key)
+        return bool(deleted)
+    except Exception:
+        return False

@@ -12,7 +12,7 @@ set CELERY_RESULT_BACKEND=redis://127.0.0.1:6379/2
 
 :loop
 echo [%TIME%] Starting Celery Worker...
-.\venv\Scripts\celery.exe -A config.celery worker --loglevel=info --pool=solo --heartbeat-interval=10 --max-tasks-per-child=50
+.\venv\Scripts\celery.exe -A config.celery worker --loglevel=info --pool=threads --concurrency=5 --heartbeat-interval=10 --max-tasks-per-child=50
 
 echo [%TIME%] Worker stopped or crashed! Restarting in 5 seconds...
 timeout /t 5 /nobreak ^> nul

@@ -2,6 +2,9 @@
 from django.contrib import admin
 
 from apps.core.models import Topic, VPS, YouTubeChannel, TikTokProfile, Video, GeminiAPIKey, SystemConfig
+from apps.core.models import LocalBatchJob, LocalBatchVideo
+from apps.core.models import ShortsBatchJob, ShortsBatchVideo
+
 from django.utils.html import format_html
 from django.urls import reverse
 from django.contrib.admin.actions import delete_selected
@@ -55,10 +58,94 @@ class YouTubeChannelAdmin(DeleteActionMixin, admin.ModelAdmin):
     search_fields = ["name", "channel_id"]
     list_editable = ["topic", "is_active"]
     autocomplete_fields = ["topic"]
+    actions = ["trigger_manual_scan"]
 
     @admin.display(description="Videos")
     def video_count(self, obj):
         return obj.videos.count()
+
+    @admin.action(description="📥 Quét và Phân phối Video chọn lọc")
+    def trigger_manual_scan(self, request, queryset):
+        from django.http import HttpResponseRedirect
+        selected_ids = list(queryset.values_list("id", flat=True))
+        request.session["selected_channel_ids"] = [str(x) for x in selected_ids]
+        return HttpResponseRedirect("scan-config/")
+
+    def get_urls(self):
+        from django.urls import path
+        urls = super().get_urls()
+        custom_urls = [
+            path("scan-config/", self.admin_site.admin_view(self.scan_config_view), name="youtubechannel_scan_config"),
+        ]
+        return custom_urls + urls
+
+    def scan_config_view(self, request):
+        from django.http import HttpResponseRedirect
+        from django.shortcuts import render
+        from django.contrib import messages
+        from apps.core.tasks.fetch_videos import fetch_and_process_channel_videos_manual
+
+        selected_ids = request.session.get("selected_channel_ids", [])
+        if not selected_ids:
+            self.message_user(request, "Vui lòng chọn ít nhất một kênh YouTube.", level=messages.WARNING)
+            return HttpResponseRedirect("../")
+
+        channels = YouTubeChannel.objects.filter(id__in=selected_ids)
+
+        # Tính toán dung lượng trống cho từng kênh dựa trên Topic và các Profile tương ứng
+        channels_with_capacity = []
+        max_remaining_capacity = 0
+        
+        for channel in channels:
+            remaining = 0
+            if channel.topic:
+                from apps.core.services.capacity import topic_remaining_capacity
+                remaining = topic_remaining_capacity(channel.topic)
+            
+            channels_with_capacity.append({
+                "instance": channel,
+                "remaining_capacity": remaining,
+                "topic_name": channel.topic.name if channel.topic else "Chưa gán chủ đề",
+            })
+            if remaining > max_remaining_capacity:
+                max_remaining_capacity = remaining
+
+        # Giá trị gợi ý mặc định là dung lượng trống lớn nhất tìm thấy (hoặc tối thiểu là 5 nếu tất cả bằng 0)
+        default_max_videos = max_remaining_capacity if max_remaining_capacity > 0 else 5
+
+        if request.method == "POST":
+            max_videos = int(request.POST.get("max_videos", 5))
+            min_views = int(request.POST.get("min_views", 0))
+            topic_ids = request.POST.getlist("topic_ids")
+            upload_to_r2 = request.POST.get("upload_to_r2") == "true"
+
+            for channel in channels:
+                fetch_and_process_channel_videos_manual.delay(
+                    str(channel.id),
+                    max_videos,
+                    min_views,
+                    topic_ids=topic_ids,
+                    upload_to_r2=upload_to_r2,
+                )
+
+            self.message_user(
+                request,
+                f"Đã kích hoạt quét thành công cho {channels.count()} kênh. Tiến trình đang chạy ngầm.",
+                level=messages.SUCCESS
+            )
+            if "selected_channel_ids" in request.session:
+                del request.session["selected_channel_ids"]
+            return HttpResponseRedirect("../")
+
+        context = {
+            **self.admin_site.each_context(request),
+            "title": "Cấu hình quét và lọc video YouTube",
+            "channels_with_capacity": channels_with_capacity,
+            "default_max_videos": default_max_videos,
+            "topics": Topic.objects.all().order_by("name"),
+            "opts": self.model._meta,
+        }
+        return render(request, "admin/core/youtubechannel/scan_config.html", context)
 
 
 # ── VPS ────────────────────────────────────────────────────────────────
@@ -66,14 +153,24 @@ class YouTubeChannelAdmin(DeleteActionMixin, admin.ModelAdmin):
 @admin.register(VPS)
 class VPSAdmin(DeleteActionMixin, admin.ModelAdmin):
     list_per_page = 20
-    list_display = ["name", "host", "is_active", "profile_count", "created_at", "delete_button"]
+    list_display = ["name", "host", "is_active", "max_concurrent_uploads", "running_now", "profile_count", "created_at", "delete_button"]
     list_filter = ["is_active"]
     search_fields = ["name", "host", "api_endpoint"]
-    list_editable = ["is_active"]
+    list_editable = ["is_active", "max_concurrent_uploads"]
 
     @admin.display(description="Profiles")
     def profile_count(self, obj):
         return obj.tiktok_profiles.count()
+
+    @admin.display(description="Đang upload")
+    def running_now(self, obj):
+        from django.conf import settings
+        from apps.core.services.vps_semaphore import get_active_count
+        active = get_active_count(str(obj.id))
+        limit = obj.max_concurrent_uploads or settings.VPS_MAX_CONCURRENT_UPLOADS
+        if active >= limit:
+            return f"🔴 {active}/{limit} FULL"
+        return f"🟢 {active}/{limit}"
 
 
 # ── TikTokProfile ──────────────────────────────────────────────────────
@@ -83,7 +180,7 @@ class TikTokProfileAdmin(DeleteActionMixin, admin.ModelAdmin):
     list_per_page = 20
     list_display = [
         "profile_name", "topic", "vps", "is_active", "is_beta",
-        "videos_today", "daily_video_limit", "capacity_status",
+        "daily_video_limit", "capacity_status", "window_resets_at",
         "last_upload_at", "created_at", "delete_button"
     ]
     list_filter = ["is_active", "is_beta", "topic", "vps"]
@@ -92,9 +189,9 @@ class TikTokProfileAdmin(DeleteActionMixin, admin.ModelAdmin):
     autocomplete_fields = ["topic", "vps"]
     actions = ["reset_daily_counters"]
 
-    @admin.display(description="Capacity")
+    @admin.display(description="Capacity (24h)")
     def capacity_status(self, obj):
-        used = obj.videos_today
+        used = obj.used_in_window()
         limit = obj.daily_video_limit
         if used >= limit:
             return f"🔴 {used}/{limit} FULL"
@@ -102,10 +199,18 @@ class TikTokProfileAdmin(DeleteActionMixin, admin.ModelAdmin):
             return f"🟡 {used}/{limit}"
         return f"🟢 {used}/{limit}"
 
-    @admin.action(description="Reset videos_today to 0 for selected profiles")
+    @admin.display(description="Reset lúc")
+    def window_resets_at(self, obj):
+        resets = obj.window_resets_at()
+        if resets is None:
+            return "— (chưa upload)"
+        from django.utils import timezone
+        return timezone.localtime(resets).strftime("%d/%m %H:%M")
+
+    @admin.action(description="Reset cửa sổ 24h về 0 cho profile đã chọn")
     def reset_daily_counters(self, request, queryset):
-        updated = queryset.update(videos_today=0)
-        self.message_user(request, f"Reset counters for {updated} profile(s).")
+        updated = queryset.update(videos_today=0, window_started_at=None)
+        self.message_user(request, f"Reset cửa sổ upload cho {updated} profile.")
 
 
 # ── Gemini API Key ─────────────────────────────────────────────────────
@@ -190,3 +295,144 @@ class SystemConfigAdmin(DeleteActionMixin, admin.ModelAdmin):
     list_display = ["key", "value", "created_at", "delete_button"]
     search_fields = ["key"]
     list_editable = ["value"]
+
+
+# ── Local Batch Upload ────────────────────────────────────────────────────────
+
+@admin.register(LocalBatchJob)
+class LocalBatchJobAdmin(admin.ModelAdmin):
+    list_per_page = 20
+    list_display = ["label", "topic", "status", "progress_display", "total_videos", "uploaded_count", "failed_count", "created_at", "open_detail_btn"]
+    list_filter = ["status", "topic"]
+    search_fields = ["label"]
+    readonly_fields = ["status", "total_videos", "uploaded_count", "failed_count", "started_at", "finished_at"]
+
+    @admin.display(description="Tiến độ")
+    def progress_display(self, obj):
+        pct = obj.progress_pct
+        color = "#10b981" if pct == 100 else "#6366f1"
+        return format_html(
+            '<div style="display:flex;align-items:center;gap:8px;">'
+            '<div style="width:80px;background:#2a2a3e;border-radius:99px;height:6px;overflow:hidden;">'
+            '<div style="width:{}%;background:{};height:100%;border-radius:99px;"></div>'
+            '</div><span style="font-size:0.8rem;color:#94a3b8;">{}/{}</span></div>',
+            pct, color, obj.uploaded_count, obj.total_videos
+        )
+
+    @admin.display(description="")
+    def open_detail_btn(self, obj):
+        url = reverse("admin:local-batch-page")
+        return format_html(
+            '<a href="{}" style="background:#6366f1;color:#fff;padding:4px 12px;'
+            'border-radius:6px;text-decoration:none;font-size:0.78rem;">Xem UI</a>',
+            url
+        )
+
+    def get_urls(self):
+        from django.urls import path
+        urls = super().get_urls()
+        custom_urls = [
+            path(
+                "batch-upload/",
+                self.admin_site.admin_view(self.batch_upload_page),
+                name="local-batch-page",
+            ),
+        ]
+        return custom_urls + urls
+
+    def batch_upload_page(self, request):
+        from django.shortcuts import render
+        from django.utils import timezone
+        today_str = timezone.now().strftime("%d/%m/%Y")
+        context = {
+            **self.admin_site.each_context(request),
+            "title": "📁 Local Batch Upload",
+            "topics": Topic.objects.all().order_by("name"),
+            "today": today_str,
+            "opts": self.model._meta,
+        }
+        return render(request, "admin/core/local_batch/index.html", context)
+
+
+@admin.register(LocalBatchVideo)
+class LocalBatchVideoAdmin(admin.ModelAdmin):
+    list_per_page = 30
+    list_display = ["original_filename", "batch", "status", "assigned_profile", "uploaded_to_profile", "uploaded_at"]
+    list_filter = ["status", "batch__topic"]
+    search_fields = ["original_filename", "batch__label"]
+    readonly_fields = ["r2_url", "r2_key", "error_log", "uploaded_at"]
+
+
+# ── YouTube Shorts Campaign ──────────────────────────────────────────────────
+
+@admin.register(ShortsBatchJob)
+class ShortsBatchJobAdmin(admin.ModelAdmin):
+    list_per_page = 20
+    list_display = ["label", "status", "upload_time", "progress_display", "total_videos", "uploaded_count", "failed_count", "created_at", "open_ui_btn"]
+    list_filter = ["status", "upload_time"]
+    search_fields = ["label", "channel_url"]
+    readonly_fields = ["status", "total_videos", "uploaded_count", "failed_count", "started_at", "finished_at"]
+    filter_horizontal = ["profiles"]
+
+    @admin.display(description="Tiến độ")
+    def progress_display(self, obj):
+        pct = obj.progress_pct
+        color = "#10b981" if pct == 100 else "#6366f1"
+        return format_html(
+            '<div style="display:flex;align-items:center;gap:8px;">'
+            '<div style="width:80px;background:#2a2a3e;border-radius:99px;height:6px;overflow:hidden;">'
+            '<div style="width:{}%;background:{};height:100%;border-radius:99px;"></div>'
+            '</div><span style="font-size:0.8rem;color:#94a3b8;">{}/{}</span></div>',
+            pct, color, obj.uploaded_count, obj.total_videos
+        )
+
+    @admin.display(description="")
+    def open_ui_btn(self, obj):
+        url = reverse("admin:shorts-campaign-page")
+        return format_html(
+            '<a href="{}" style="background:#6366f1;color:#fff;padding:4px 12px;'
+            'border-radius:6px;text-decoration:none;font-size:0.78rem;">Mở UI Campaign</a>',
+            url
+        )
+
+    def changelist_view(self, request, extra_context=None):
+        from django.contrib import messages
+        url = reverse("admin:shorts-campaign-page")
+        messages.info(
+            request,
+            format_html('🎬 <strong>Màn hình giao diện Campaign mới:</strong> <a href="{}" style="color:#6366f1;font-weight:bold;text-decoration:underline;">Click vào đây để mở Giao diện Màn hình Campaign YouTube Shorts</a>', url)
+        )
+        return super().changelist_view(request, extra_context=extra_context)
+
+    def get_urls(self):
+        from django.urls import path
+        urls = super().get_urls()
+        custom_urls = [
+            path(
+                "shorts-campaign/",
+                self.admin_site.admin_view(self.shorts_campaign_page),
+                name="shorts-campaign-page",
+            ),
+        ]
+        return custom_urls + urls
+
+    def shorts_campaign_page(self, request):
+        from django.shortcuts import render
+        context = {
+            **self.admin_site.each_context(request),
+            "title": "🎬 YouTube Shorts Campaign",
+            "profiles": TikTokProfile.objects.filter(is_active=True, vps__is_active=True).select_related("vps"),
+            "opts": self.model._meta,
+        }
+        return render(request, "admin/core/shorts_batch/index.html", context)
+
+
+
+@admin.register(ShortsBatchVideo)
+class ShortsBatchVideoAdmin(admin.ModelAdmin):
+    list_per_page = 30
+    list_display = ["title", "batch", "status", "assigned_profile", "uploaded_to_profile", "uploaded_at"]
+    list_filter = ["status"]
+    search_fields = ["title", "youtube_video_id", "batch__label"]
+    readonly_fields = ["r2_url", "r2_key", "error_log", "uploaded_at"]
+

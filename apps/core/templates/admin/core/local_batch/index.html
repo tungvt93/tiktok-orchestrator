@@ -1,0 +1,776 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block title %}📁 Local Batch Upload{% endblock %}
+
+{% block extrahead %}
+{{ block.super }}
+<style>
+  :root {
+    --primary: #6366f1;
+    --primary-dark: #4f46e5;
+    --success: #10b981;
+    --danger: #ef4444;
+    --warning: #f59e0b;
+    --surface: #1e1e2e;
+    --surface2: #2a2a3e;
+    --surface3: #313148;
+    --text: #e2e8f0;
+    --text-muted: #94a3b8;
+    --border: #3f3f5f;
+    --radius: 12px;
+    --radius-sm: 8px;
+  }
+
+  body { background: #13131f !important; }
+
+  #batch-upload-app {
+    max-width: 960px;
+    margin: 32px auto;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    color: var(--text);
+  }
+
+  .page-header {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 32px;
+  }
+  .page-header .icon { font-size: 2.5rem; }
+  .page-header h1 { font-size: 1.75rem; font-weight: 700; margin: 0; color: #fff; }
+  .page-header p { margin: 4px 0 0; color: var(--text-muted); font-size: 0.9rem; }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 24px;
+    margin-bottom: 20px;
+  }
+  .card h2 {
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    margin: 0 0 20px;
+  }
+
+  .form-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+  .form-group { display: flex; flex-direction: column; gap: 8px; }
+  .form-group label { font-size: 0.85rem; font-weight: 500; color: var(--text-muted); }
+  .form-group input, .form-group select, .form-group textarea {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--text);
+    padding: 10px 14px;
+    font-size: 0.9rem;
+    outline: none;
+    transition: border-color .2s;
+  }
+  .form-group input:focus, .form-group select:focus {
+    border-color: var(--primary);
+  }
+  .form-group.full { grid-column: 1 / -1; }
+
+  .folder-row {
+    display: flex;
+    gap: 10px;
+    align-items: stretch;
+  }
+  .folder-row input { flex: 1; }
+  .btn-scan {
+    background: var(--surface3);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: var(--radius-sm);
+    padding: 10px 18px;
+    cursor: pointer;
+    font-size: 0.85rem;
+    white-space: nowrap;
+    transition: background .2s;
+  }
+  .btn-scan:hover { background: var(--primary); border-color: var(--primary); }
+
+  /* File list */
+  .file-list-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 12px;
+  }
+  .file-list-header .badge {
+    background: var(--primary);
+    color: #fff;
+    border-radius: 20px;
+    padding: 2px 12px;
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+  .file-table-wrapper {
+    max-height: 280px;
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+  }
+  .file-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.85rem;
+  }
+  .file-table th {
+    background: var(--surface3);
+    padding: 10px 14px;
+    text-align: left;
+    color: var(--text-muted);
+    font-weight: 500;
+    position: sticky;
+    top: 0;
+  }
+  .file-table td {
+    padding: 9px 14px;
+    border-top: 1px solid var(--border);
+    color: var(--text);
+  }
+  .file-table tr:hover td { background: var(--surface2); }
+  .size-col { color: var(--text-muted); text-align: right; }
+
+  /* Capacity preview */
+  .capacity-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 12px;
+    margin-top: 12px;
+  }
+  .capacity-card {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 14px;
+  }
+  .capacity-card .profile-name { font-weight: 600; font-size: 0.9rem; margin-bottom: 4px; }
+  .capacity-card .vps-name { font-size: 0.75rem; color: var(--text-muted); margin-bottom: 10px; }
+  .progress-bar-wrap {
+    background: var(--surface3);
+    border-radius: 999px;
+    height: 6px;
+    overflow: hidden;
+    margin-bottom: 6px;
+  }
+  .progress-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    transition: width .4s ease;
+  }
+  .capacity-card .slots { font-size: 0.75rem; color: var(--text-muted); }
+
+  .total-capacity-info {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 16px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    margin-bottom: 16px;
+    font-size: 0.9rem;
+  }
+  .total-capacity-info .num { font-weight: 700; font-size: 1.1rem; color: var(--success); }
+
+  /* Start button */
+  .btn-start {
+    width: 100%;
+    padding: 16px;
+    background: linear-gradient(135deg, var(--primary), var(--primary-dark));
+    border: none;
+    border-radius: var(--radius-sm);
+    color: #fff;
+    font-size: 1rem;
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    transition: opacity .2s, transform .1s;
+    margin-top: 8px;
+  }
+  .btn-start:hover { opacity: 0.92; }
+  .btn-start:active { transform: scale(0.99); }
+  .btn-start:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  /* Progress section */
+  #progress-section { display: none; }
+  .progress-summary {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+  .stat-box {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 14px;
+    text-align: center;
+  }
+  .stat-box .val { font-size: 1.6rem; font-weight: 700; }
+  .stat-box .lbl { font-size: 0.75rem; color: var(--text-muted); margin-top: 2px; }
+  .stat-box.done .val { color: var(--success); }
+  .stat-box.fail .val { color: var(--danger); }
+  .stat-box.total .val { color: var(--primary); }
+  .stat-box.pct .val { color: var(--warning); }
+
+  .overall-bar-wrap {
+    background: var(--surface2);
+    border-radius: 999px;
+    height: 10px;
+    overflow: hidden;
+    margin-bottom: 20px;
+  }
+  .overall-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--primary), var(--success));
+    transition: width .5s ease;
+  }
+
+  .video-progress-table { font-size: 0.83rem; }
+  .video-progress-table .status-badge {
+    display: inline-block;
+    padding: 2px 10px;
+    border-radius: 20px;
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+  .status-pending    { background: #334155; color: #94a3b8; }
+  .status-uploading_r2 { background: #1e3a5f; color: #60a5fa; }
+  .status-distributing { background: #2d1b69; color: #a78bfa; }
+  .status-uploaded   { background: #064e3b; color: #34d399; }
+  .status-failed     { background: #450a0a; color: #f87171; }
+
+  /* History section */
+  .history-table { font-size: 0.85rem; }
+  .history-table th {
+    background: var(--surface3);
+    padding: 10px 14px;
+    text-align: left;
+    color: var(--text-muted);
+  }
+  .history-table td { padding: 10px 14px; border-top: 1px solid var(--border); }
+  .history-table tr:hover td { background: var(--surface2); }
+  .btn-view-detail {
+    background: var(--surface3);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 4px 12px;
+    cursor: pointer;
+    font-size: 0.78rem;
+  }
+  .btn-view-detail:hover { border-color: var(--primary); color: var(--primary); }
+
+  .empty-state {
+    text-align: center;
+    color: var(--text-muted);
+    padding: 40px;
+    font-size: 0.9rem;
+  }
+
+  .alert {
+    padding: 12px 16px;
+    border-radius: var(--radius-sm);
+    margin-bottom: 16px;
+    font-size: 0.88rem;
+  }
+  .alert-warn { background: #451a03; border: 1px solid #92400e; color: #fcd34d; }
+  .alert-info { background: #0c1a3d; border: 1px solid #1e40af; color: #93c5fd; }
+
+  .section-divider {
+    border: none;
+    border-top: 1px solid var(--border);
+    margin: 28px 0;
+  }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .spinner {
+    width: 18px; height: 18px;
+    border: 2px solid rgba(255,255,255,.3);
+    border-top-color: #fff;
+    border-radius: 50%;
+    animation: spin .7s linear infinite;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div id="batch-upload-app">
+  <!-- Header -->
+  <div class="page-header">
+    <span class="icon">📁</span>
+    <div>
+      <h1>Local Batch Upload</h1>
+      <p>Chọn folder video trên máy → chọn topic → hệ thống tự chia đều và upload lên TikTok</p>
+    </div>
+  </div>
+
+  <!-- ── Step 1: Config ─────────────────────────────────────────────────── -->
+  <div class="card" id="config-card">
+    <h2>⚙️ Cấu hình Batch</h2>
+
+    <div class="form-row">
+      <div class="form-group">
+        <label>Tên batch</label>
+        <input type="text" id="batch-label" placeholder="Ví dụ: Batch hài hước 27/7"
+               value="Batch {{ today }}" />
+      </div>
+      <div class="form-group">
+        <label>Topic</label>
+        <select id="topic-select">
+          <option value="">-- Chọn topic --</option>
+          {% for topic in topics %}
+            <option value="{{ topic.id }}">{{ topic.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <div class="form-group full" style="margin-bottom:16px;">
+      <label>📂 Đường dẫn folder chứa video</label>
+      <div class="folder-row">
+        <input type="text" id="folder-path"
+               placeholder="Ví dụ: C:\Users\APC\Videos\batch_today" />
+        <button class="btn-scan" id="btn-scan">🔍 Quét folder</button>
+      </div>
+    </div>
+
+    <!-- File list (appears after scan) -->
+    <div id="file-list-section" style="display:none;">
+      <div class="file-list-header">
+        <span style="font-weight:600;">📄 Danh sách video tìm thấy</span>
+        <span class="badge" id="file-count-badge">0 video</span>
+      </div>
+      <div id="total-size-info" style="font-size:0.82rem;color:var(--text-muted);margin-bottom:10px;"></div>
+      <div class="file-table-wrapper">
+        <table class="file-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Tên file</th>
+              <th style="text-align:right;">Dung lượng</th>
+            </tr>
+          </thead>
+          <tbody id="file-table-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Step 2: Capacity Preview ─────────────────────────────────────── -->
+  <div class="card" id="capacity-card" style="display:none;">
+    <h2>📊 Sức chứa Profile (hôm nay)</h2>
+    <div class="total-capacity-info">
+      <span>Tổng slot còn trống:</span>
+      <span class="num" id="total-remaining">0</span>
+      <span style="color:var(--text-muted);">video</span>
+      <span id="capacity-warning" style="display:none;color:var(--warning);margin-left:8px;font-size:0.82rem;"></span>
+    </div>
+    <div class="capacity-grid" id="capacity-grid"></div>
+  </div>
+
+  <!-- ── Start Button ──────────────────────────────────────────────────── -->
+  <div id="start-section" style="display:none;">
+    <button class="btn-start" id="btn-start" disabled>
+      <span id="btn-start-icon">🚀</span>
+      <span id="btn-start-text">Bắt đầu Upload & Phân phối</span>
+    </button>
+  </div>
+
+  <!-- ── Progress Section ──────────────────────────────────────────────── -->
+  <div class="card" id="progress-section" style="display:none;margin-top:24px;">
+    <h2>⏳ Tiến độ xử lý</h2>
+
+    <div class="progress-summary">
+      <div class="stat-box total">
+        <div class="val" id="stat-total">0</div>
+        <div class="lbl">Tổng video</div>
+      </div>
+      <div class="stat-box done">
+        <div class="val" id="stat-uploaded">0</div>
+        <div class="lbl">Đã upload ✅</div>
+      </div>
+      <div class="stat-box fail">
+        <div class="val" id="stat-failed">0</div>
+        <div class="lbl">Thất bại ❌</div>
+      </div>
+      <div class="stat-box pct">
+        <div class="val" id="stat-pct">0%</div>
+        <div class="lbl">Hoàn thành</div>
+      </div>
+    </div>
+
+    <div class="overall-bar-wrap">
+      <div class="overall-bar-fill" id="overall-bar" style="width:0%"></div>
+    </div>
+
+    <div class="file-table-wrapper">
+      <table class="file-table video-progress-table">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Tên file</th>
+            <th>Profile được giao</th>
+            <th>Trạng thái</th>
+            <th>Lỗi</th>
+          </tr>
+        </thead>
+        <tbody id="progress-table-body"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ── Batch History ─────────────────────────────────────────────────── -->
+  <hr class="section-divider" />
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
+      <h2 style="margin:0;">🗂️ Lịch sử Batch</h2>
+      <button class="btn-scan" onclick="loadHistory()">🔄 Làm mới</button>
+    </div>
+    <div class="file-table-wrapper">
+      <table class="file-table history-table">
+        <thead>
+          <tr>
+            <th>Tên batch</th>
+            <th>Topic</th>
+            <th>Trạng thái</th>
+            <th>Tiến độ</th>
+            <th>Thời gian tạo</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="history-table-body">
+          <tr><td colspan="6" class="empty-state">Đang tải...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+const API_BASE = "/api/local-batch";
+let currentJobId = null;
+let pollTimer = null;
+let scannedFiles = [];
+let currentCapacity = 0;
+
+// ── Utility ──────────────────────────────────────────────────────────────────
+
+function fmt_bytes(b) {
+  if (b < 1024) return b + " B";
+  if (b < 1024 * 1024) return (b / 1024).toFixed(1) + " KB";
+  return (b / (1024 * 1024)).toFixed(1) + " MB";
+}
+
+function fmt_dt(iso) {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleString("vi-VN");
+}
+
+function status_badge(s) {
+  const labels = {
+    pending: "⏳ Chờ",
+    uploading_r2: "⬆️ Upload R2",
+    distributing: "📤 Phân phối",
+    uploaded: "✅ Xong",
+    failed: "❌ Lỗi",
+    draft: "📝 Draft",
+    processing: "🔄 Đang xử lý",
+    done: "✅ Hoàn thành",
+    partial: "⚠️ Một phần",
+  };
+  return `<span class="status-badge status-${s}">${labels[s] || s}</span>`;
+}
+
+// ── Scan folder ──────────────────────────────────────────────────────────────
+
+document.getElementById("btn-scan").addEventListener("click", async () => {
+  const path = document.getElementById("folder-path").value.trim();
+  if (!path) { alert("Vui lòng nhập đường dẫn folder."); return; }
+
+  const btn = document.getElementById("btn-scan");
+  btn.disabled = true;
+  btn.textContent = "Đang quét...";
+
+  try {
+    const resp = await fetch(`${API_BASE}/scan-folder/?path=${encodeURIComponent(path)}`);
+    const data = await resp.json();
+    if (!resp.ok) { alert("Lỗi: " + (data.error || "Không thể quét folder")); return; }
+
+    scannedFiles = data.files;
+    renderFileList(data.files, data.total_bytes);
+
+    // Trigger capacity load if topic already selected
+    const topicId = document.getElementById("topic-select").value;
+    if (topicId) await loadCapacity(topicId);
+
+    checkStartReady();
+  } catch(e) {
+    alert("Lỗi kết nối: " + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "🔍 Quét folder";
+  }
+});
+
+function renderFileList(files, totalBytes) {
+  const tbody = document.getElementById("file-table-body");
+  tbody.innerHTML = "";
+
+  files.forEach((f, i) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td style="color:var(--text-muted);">${i + 1}</td>
+      <td>📹 ${f.filename}</td>
+      <td class="size-col">${fmt_bytes(f.size_bytes)}</td>
+    `;
+    tbody.appendChild(tr);
+  });
+
+  document.getElementById("file-count-badge").textContent = `${files.length} video`;
+  document.getElementById("total-size-info").textContent =
+    `Tổng dung lượng: ${fmt_bytes(totalBytes)}`;
+  document.getElementById("file-list-section").style.display = "block";
+}
+
+// ── Capacity Preview ─────────────────────────────────────────────────────────
+
+document.getElementById("topic-select").addEventListener("change", async (e) => {
+  const topicId = e.target.value;
+  if (!topicId) {
+    document.getElementById("capacity-card").style.display = "none";
+    document.getElementById("start-section").style.display = "none";
+    return;
+  }
+  await loadCapacity(topicId);
+  checkStartReady();
+});
+
+async function loadCapacity(topicId) {
+  try {
+    const resp = await fetch(`${API_BASE}/capacity/?topic_id=${topicId}`);
+    const data = await resp.json();
+    renderCapacity(data);
+    currentCapacity = data.total_remaining;
+  } catch(e) {
+    console.error("Capacity load error:", e);
+  }
+}
+
+function renderCapacity(data) {
+  document.getElementById("total-remaining").textContent = data.total_remaining;
+  const grid = document.getElementById("capacity-grid");
+  grid.innerHTML = "";
+
+  if (!data.profiles || data.profiles.length === 0) {
+    grid.innerHTML = '<div class="empty-state">Không có profile nào khả dụng cho topic này hôm nay.</div>';
+  } else {
+    data.profiles.forEach(p => {
+      const pct = Math.round((p.today / p.limit) * 100);
+      const color = pct >= 100 ? "#ef4444" : pct >= 80 ? "#f59e0b" : "#10b981";
+      const card = document.createElement("div");
+      card.className = "capacity-card";
+      card.innerHTML = `
+        <div class="profile-name">👤 ${p.name}</div>
+        <div class="vps-name">VPS: ${p.vps}</div>
+        <div class="progress-bar-wrap">
+          <div class="progress-bar-fill" style="width:${pct}%;background:${color};"></div>
+        </div>
+        <div class="slots">Còn trống: <strong style="color:${color}">${p.remaining}</strong> / ${p.limit} slot</div>
+      `;
+      grid.appendChild(card);
+    });
+  }
+
+  // Warn if video count exceeds capacity
+  const videoCount = scannedFiles.length;
+  const warn = document.getElementById("capacity-warning");
+  if (videoCount > data.total_remaining && videoCount > 0) {
+    const excess = videoCount - data.total_remaining;
+    warn.textContent = `⚠️ ${excess} video sẽ không được phân phối (vượt slot hôm nay)`;
+    warn.style.display = "inline";
+  } else {
+    warn.style.display = "none";
+  }
+
+  document.getElementById("capacity-card").style.display = "block";
+}
+
+function checkStartReady() {
+  const hasFiles = scannedFiles.length > 0;
+  const hasTopic = document.getElementById("topic-select").value !== "";
+  const hasLabel = document.getElementById("batch-label").value.trim() !== "";
+
+  document.getElementById("start-section").style.display = hasFiles && hasTopic ? "block" : "none";
+  document.getElementById("btn-start").disabled = !(hasFiles && hasTopic && hasLabel);
+}
+
+document.getElementById("batch-label").addEventListener("input", checkStartReady);
+
+// ── Start Batch ──────────────────────────────────────────────────────────────
+
+document.getElementById("btn-start").addEventListener("click", async () => {
+  const label = document.getElementById("batch-label").value.trim();
+  const topicId = document.getElementById("topic-select").value;
+  const folderPath = document.getElementById("folder-path").value.trim();
+
+  if (!label || !topicId || !folderPath) {
+    alert("Vui lòng điền đủ thông tin.");
+    return;
+  }
+
+  const btn = document.getElementById("btn-start");
+  btn.disabled = true;
+  document.getElementById("btn-start-icon").innerHTML = '<div class="spinner"></div>';
+  document.getElementById("btn-start-text").textContent = "Đang khởi tạo...";
+
+  try {
+    const resp = await fetch(`${API_BASE}/create/`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRFToken": getCookie("csrftoken") },
+      body: JSON.stringify({ label, topic_id: topicId, folder_path: folderPath }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) { alert("Lỗi: " + (data.error || "Không thể tạo batch")); return; }
+
+    currentJobId = data.job_id;
+    showProgressSection(data);
+    startPolling();
+
+  } catch(e) {
+    alert("Lỗi kết nối: " + e.message);
+  } finally {
+    document.getElementById("btn-start-icon").textContent = "🚀";
+    document.getElementById("btn-start-text").textContent = "Bắt đầu Upload & Phân phối";
+  }
+});
+
+// ── Progress Polling ─────────────────────────────────────────────────────────
+
+function showProgressSection(data) {
+  document.getElementById("progress-section").style.display = "block";
+  document.getElementById("stat-total").textContent = data.total_videos;
+  window.scrollTo({ top: document.getElementById("progress-section").offsetTop - 20, behavior: "smooth" });
+}
+
+function startPolling() {
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = setInterval(async () => {
+    await fetchAndRenderStatus();
+  }, 3000);
+  fetchAndRenderStatus(); // immediate first tick
+}
+
+async function fetchAndRenderStatus() {
+  if (!currentJobId) return;
+  try {
+    const resp = await fetch(`${API_BASE}/${currentJobId}/status/`);
+    const data = await resp.json();
+    renderProgress(data);
+
+    if (["done", "failed", "partial"].includes(data.status)) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+      document.getElementById("btn-start").disabled = false;
+      loadHistory();
+    }
+  } catch(e) {
+    console.error("Poll error:", e);
+  }
+}
+
+function renderProgress(data) {
+  document.getElementById("stat-uploaded").textContent = data.uploaded_count;
+  document.getElementById("stat-failed").textContent = data.failed_count;
+  document.getElementById("stat-pct").textContent = data.progress_pct + "%";
+  document.getElementById("overall-bar").style.width = data.progress_pct + "%";
+
+  const tbody = document.getElementById("progress-table-body");
+  tbody.innerHTML = "";
+  (data.videos || []).forEach((v, i) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td style="color:var(--text-muted);">${i + 1}</td>
+      <td>📹 ${v.filename}</td>
+      <td style="color:var(--text-muted);">${v.assigned_profile || "—"}</td>
+      <td>${status_badge(v.status)}</td>
+      <td style="color:var(--danger);font-size:0.78rem;">${v.error ? v.error.substring(0, 80) : ""}</td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+// ── History ──────────────────────────────────────────────────────────────────
+
+async function loadHistory() {
+  try {
+    const resp = await fetch(`${API_BASE}/`);
+    const data = await resp.json();
+    const tbody = document.getElementById("history-table-body");
+    tbody.innerHTML = "";
+
+    if (!data.jobs || data.jobs.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" class="empty-state">Chưa có batch nào.</td></tr>';
+      return;
+    }
+
+    data.jobs.forEach(j => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td><strong>${j.label}</strong></td>
+        <td>${j.topic}</td>
+        <td>${status_badge(j.status)}</td>
+        <td>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <div class="progress-bar-wrap" style="width:80px;">
+              <div class="progress-bar-fill" style="width:${j.progress_pct}%;background:#6366f1;"></div>
+            </div>
+            <span style="font-size:0.78rem;color:var(--text-muted);">${j.uploaded_count}/${j.total_videos}</span>
+          </div>
+        </td>
+        <td style="color:var(--text-muted);font-size:0.8rem;">${fmt_dt(j.created_at)}</td>
+        <td>
+          <button class="btn-view-detail" onclick="viewBatchDetail('${j.job_id}')">Chi tiết</button>
+        </td>
+      `;
+      tbody.appendChild(tr);
+    });
+  } catch(e) {
+    console.error("History load error:", e);
+  }
+}
+
+function viewBatchDetail(jobId) {
+  currentJobId = jobId;
+  document.getElementById("progress-section").style.display = "block";
+  fetchAndRenderStatus();
+  window.scrollTo({ top: document.getElementById("progress-section").offsetTop - 20, behavior: "smooth" });
+}
+
+// ── CSRF ─────────────────────────────────────────────────────────────────────
+
+function getCookie(name) {
+  const m = document.cookie.match("(^|;)\\s*" + name + "\\s*=\\s*([^;]+)");
+  return m ? m.pop() : "";
+}
+
+// ── Init ─────────────────────────────────────────────────────────────────────
+loadHistory();
+</script>
+{% endblock %}
