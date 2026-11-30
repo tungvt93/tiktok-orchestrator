@@ -1,6 +1,21 @@
 @echo off
 title TikTok Orchestrator - Dev Environment
 
+rem Always run from the project folder (the script may be launched from anywhere)
+cd /d "%~dp0"
+
+if not exist "venv\Scripts\activate.bat" (
+    echo ==================================================
+    echo ERROR: Virtual environment not found at "%~dp0venv"
+    echo The venv folder is not stored in git. Create it first:
+    echo     python -m venv venv
+    echo     venv\Scripts\activate
+    echo     pip install -r requirements.txt
+    echo ==================================================
+    pause
+    exit /b 1
+)
+
 echo ==================================================
 echo 1. Starting Docker services (db, redis, beat)...
 echo ==================================================
@@ -26,7 +41,7 @@ echo.
 echo ==================================================
 echo 4. Starting Django Web Server (Local) in a new window...
 echo ==================================================
-start "Django Web Server (Local)" cmd /k ".\venv\Scripts\activate && python manage.py runserver"
+start "Django Web Server (Local)" cmd /k "cd /d "%~dp0" && call venv\Scripts\activate.bat && python manage.py runserver"
 
 echo.
 echo ==================================================
