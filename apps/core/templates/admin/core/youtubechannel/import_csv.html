@@ -1,0 +1,32 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+<form action="." method="post" enctype="multipart/form-data">
+    {% csrf_token %}
+
+    <div class="form-row" style="margin-bottom: 20px;">
+        <p style="line-height: 1.6;">
+            Chọn file CSV có các cột sau (không phân biệt hoa thường, dấu phân cách <code>,</code> hoặc <code>;</code> đều được):
+        </p>
+        <ul style="line-height: 1.6;">
+            <li><strong>id kênh</strong>: <code>channel_id</code> hoặc <code>id</code> (ví dụ <code>UCxxxxxxxxxxxxxxxxxxxxxx</code>) — bắt buộc nếu không có cột link dạng <code>/channel/UC...</code></li>
+            <li><strong>link kênh</strong>: <code>channel_url</code>, <code>link</code> hoặc <code>url</code> (ví dụ <code>https://www.youtube.com/@ten_kenh</code>) — không bắt buộc nếu đã có id</li>
+            <li><strong>tên kênh</strong>: <code>name</code> hoặc <code>channel_name</code> — không bắt buộc, mặc định dùng id kênh</li>
+        </ul>
+        <pre style="background:#f8f8f8; padding:10px; border-radius:4px;">channel_url,channel_id,name
+https://www.youtube.com/@ten_kenh,UCxxxxxxxxxxxxxxxxxxxxxx,Tên kênh
+https://www.youtube.com/channel/UCyyyyyyyyyyyyyyyyyyyyyy,,</pre>
+        <p style="color:#666;">Kênh đã tồn tại (trùng id) sẽ được bỏ qua. Kênh mới được tạo chưa gán chủ đề — gán sau trong danh sách.</p>
+    </div>
+
+    <div class="form-row" style="margin-bottom: 20px;">
+        <label for="csv_file" style="display:inline-block; width:220px; font-weight:bold;">File CSV:</label>
+        <input type="file" name="csv_file" id="csv_file" accept=".csv,text/csv" required>
+    </div>
+
+    <div class="submit-row" style="margin-top: 30px; padding:15px 0; border-top:1px solid #ccc;">
+        <input type="submit" value="Import" class="default" style="background:#417690; color:white; padding:10px 20px; border:none; cursor:pointer; font-weight:bold; border-radius:4px;">
+        <a href="../" class="closelink" style="margin-left:20px; color:#ba2121; text-decoration:none; font-weight:bold;">Hủy bỏ</a>
+    </div>
+</form>
+{% endblock %}

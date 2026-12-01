@@ -59,6 +59,7 @@ class YouTubeChannelAdmin(DeleteActionMixin, admin.ModelAdmin):
     list_editable = ["topic", "is_active"]
     autocomplete_fields = ["topic"]
     actions = ["trigger_manual_scan"]
+    change_list_template = "admin/core/youtubechannel/change_list.html"
 
     @admin.display(description="Videos")
     def video_count(self, obj):
@@ -76,8 +77,50 @@ class YouTubeChannelAdmin(DeleteActionMixin, admin.ModelAdmin):
         urls = super().get_urls()
         custom_urls = [
             path("scan-config/", self.admin_site.admin_view(self.scan_config_view), name="youtubechannel_scan_config"),
+            path("import-csv/", self.admin_site.admin_view(self.import_csv_view), name="youtubechannel_import_csv"),
         ]
         return custom_urls + urls
+
+    def import_csv_view(self, request):
+        from django.http import HttpResponseRedirect
+        from django.shortcuts import render
+        from django.contrib import messages
+        from apps.core.services.channel_import import import_channels_from_csv
+
+        max_bytes = 5 * 1024 * 1024  # 5 MB is far more than any realistic channel list
+
+        if request.method == "POST":
+            upload = request.FILES.get("csv_file")
+            if not upload:
+                self.message_user(request, "Vui lòng chọn file CSV.", level=messages.WARNING)
+                return HttpResponseRedirect("./")
+            if upload.size > max_bytes:
+                self.message_user(request, "File quá lớn (tối đa 5 MB).", level=messages.ERROR)
+                return HttpResponseRedirect("./")
+
+            try:
+                result = import_channels_from_csv(upload.read())
+            except ValueError as exc:
+                self.message_user(request, str(exc), level=messages.ERROR)
+                return HttpResponseRedirect("./")
+
+            self.message_user(
+                request,
+                f"Đã nhập {result.created} kênh. Bỏ qua {len(result.skipped)} kênh trùng/đã tồn tại.",
+                level=messages.SUCCESS,
+            )
+            for err in result.errors[:20]:
+                self.message_user(request, err, level=messages.WARNING)
+            if len(result.errors) > 20:
+                self.message_user(request, f"... và {len(result.errors) - 20} lỗi khác.", level=messages.WARNING)
+            return HttpResponseRedirect("../")
+
+        context = {
+            **self.admin_site.each_context(request),
+            "title": "Import kênh YouTube từ CSV",
+            "opts": self.model._meta,
+        }
+        return render(request, "admin/core/youtubechannel/import_csv.html", context)
 
     def scan_config_view(self, request):
         from django.http import HttpResponseRedirect
@@ -188,6 +231,63 @@ class TikTokProfileAdmin(DeleteActionMixin, admin.ModelAdmin):
     list_editable = ["is_active", "is_beta", "daily_video_limit"]
     autocomplete_fields = ["topic", "vps"]
     actions = ["reset_daily_counters"]
+    change_list_template = "admin/core/tiktokprofile/change_list.html"
+
+    def get_urls(self):
+        from django.urls import path
+        urls = super().get_urls()
+        custom_urls = [
+            path("import-csv/", self.admin_site.admin_view(self.import_csv_view), name="tiktokprofile_import_csv"),
+        ]
+        return custom_urls + urls
+
+    def import_csv_view(self, request):
+        from django.http import HttpResponseRedirect
+        from django.shortcuts import render
+        from django.contrib import messages
+        from apps.core.services.profile_import import import_profiles_from_csv
+
+        max_bytes = 5 * 1024 * 1024
+
+        if request.method == "POST":
+            upload = request.FILES.get("csv_file")
+            if not upload:
+                self.message_user(request, "Vui lòng chọn file CSV.", level=messages.WARNING)
+                return HttpResponseRedirect("./")
+            if upload.size > max_bytes:
+                self.message_user(request, "File quá lớn (tối đa 5 MB).", level=messages.ERROR)
+                return HttpResponseRedirect("./")
+
+            try:
+                result = import_profiles_from_csv(upload.read())
+            except ValueError as exc:
+                self.message_user(request, str(exc), level=messages.ERROR)
+                return HttpResponseRedirect("./")
+
+            self.message_user(
+                request,
+                f"Đã nhập {result.created} profile. Bỏ qua {len(result.skipped)} profile đã tồn tại. "
+                f"Tạo mới {len(result.topics_created)} group.",
+                level=messages.SUCCESS,
+            )
+            if result.topics_created:
+                self.message_user(
+                    request,
+                    "Group mới được tạo: " + ", ".join(result.topics_created),
+                    level=messages.INFO,
+                )
+            for err in result.errors[:20]:
+                self.message_user(request, err, level=messages.WARNING)
+            if len(result.errors) > 20:
+                self.message_user(request, f"... và {len(result.errors) - 20} lỗi khác.", level=messages.WARNING)
+            return HttpResponseRedirect("../")
+
+        context = {
+            **self.admin_site.each_context(request),
+            "title": "Import TikTok Profile từ CSV",
+            "opts": self.model._meta,
+        }
+        return render(request, "admin/core/tiktokprofile/import_csv.html", context)
 
     @admin.display(description="Capacity (24h)")
     def capacity_status(self, obj):

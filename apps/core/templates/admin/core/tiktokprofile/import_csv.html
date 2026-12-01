@@ -1,0 +1,33 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+<form action="." method="post" enctype="multipart/form-data">
+    {% csrf_token %}
+
+    <div class="form-row" style="margin-bottom: 20px;">
+        <p style="line-height: 1.6;">
+            Chọn file CSV có các cột sau (không phân biệt hoa thường, dấu phân cách <code>,</code> hoặc <code>;</code> đều được):
+        </p>
+        <ul style="line-height: 1.6;">
+            <li><strong>group</strong> (hoặc <code>topic</code>): tên group. Nếu chưa có trong hệ thống thì <strong>tự tạo mới</strong>.</li>
+            <li><strong>profile_name</strong> (hoặc <code>profile</code>, <code>name</code>): tên profile TikTok — bắt buộc.</li>
+            <li><strong>vps</strong> (hoặc <code>vps_name</code>): tên VPS. Phải là VPS đã có sẵn trong hệ thống, nếu không sẽ báo lỗi dòng đó.</li>
+        </ul>
+        <pre style="background:#f8f8f8; padding:10px; border-radius:4px;">group,profile_name,vps
+Gaming,profile_01,VPS-HN-1
+Gaming,profile_02,VPS-HN-1
+Beauty,profile_03,VPS-SG-2</pre>
+        <p style="color:#666;">Tên group và VPS được so khớp không phân biệt hoa thường. Profile đã tồn tại trên cùng VPS sẽ được bỏ qua.</p>
+    </div>
+
+    <div class="form-row" style="margin-bottom: 20px;">
+        <label for="csv_file" style="display:inline-block; width:220px; font-weight:bold;">File CSV:</label>
+        <input type="file" name="csv_file" id="csv_file" accept=".csv,text/csv" required>
+    </div>
+
+    <div class="submit-row" style="margin-top: 30px; padding:15px 0; border-top:1px solid #ccc;">
+        <input type="submit" value="Import" class="default" style="background:#417690; color:white; padding:10px 20px; border:none; cursor:pointer; font-weight:bold; border-radius:4px;">
+        <a href="../" class="closelink" style="margin-left:20px; color:#ba2121; text-decoration:none; font-weight:bold;">Hủy bỏ</a>
+    </div>
+</form>
+{% endblock %}
