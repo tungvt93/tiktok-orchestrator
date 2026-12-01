@@ -177,3 +177,70 @@ class PlannerTests(CapacityTestBase):
         channel = YouTubeChannel.objects.create(name="ch", channel_id="UC1", topic=self.topic)
         Video.objects.create(video_id="v1", video_url="http://x", topic=self.topic, youtube_channel=channel)
         self.assertEqual(topic_remaining_capacity(self.topic), 5)
+
+
+class ClaimUploadTargetTests(CapacityTestBase):
+    """claim_upload_target(): start now on any VPS with a free slot, never above the limit."""
+
+    def setUp(self):
+        super().setUp()
+        try:
+            self.redis = vps_semaphore._get_redis()
+            self.redis.ping()
+        except Exception:
+            self.skipTest("Redis not available")
+        self.vps.max_concurrent_uploads = 1
+        self.vps.save()
+        self.vps2 = VPS.objects.create(
+            name="VPS 2", host="h2", api_endpoint="http://h2", max_concurrent_uploads=1
+        )
+        self.p3 = TikTokProfile.objects.create(
+            profile_name="p3", topic=self.topic, vps=self.vps2, daily_video_limit=3
+        )
+
+    def tearDown(self):
+        for vps in (self.vps, self.vps2):
+            for key in self.redis.keys(f"vps:{vps.id}:slot:*"):
+                self.redis.delete(key)
+        for p in (self.p1, self.p2, self.p3):
+            self.redis.delete(f"profile:{p.id}:busy")
+
+    def claim(self):
+        from apps.core.services.distributor import claim_upload_target
+
+        return claim_upload_target(self.topic)
+
+    def test_never_exceeds_vps_limit_and_uses_other_vps(self):
+        claims = [self.claim(), self.claim()]
+        self.assertTrue(all(claims))
+        # One upload per VPS (limit 1 each), on different VPSes
+        self.assertEqual({c.profile.vps_id for c in claims}, {self.vps.id, self.vps2.id})
+        self.assertEqual(vps_semaphore.get_active_count(str(self.vps.id)), 1)
+        self.assertEqual(vps_semaphore.get_active_count(str(self.vps2.id)), 1)
+
+        # Both VPSes full: a third video has to wait, and nothing stays reserved for it
+        self.assertIsNone(self.claim())
+        self.assertEqual(sum(self.reload(p).videos_today for p in (self.p1, self.p2, self.p3)), 2)
+
+    def test_slot_is_reusable_as_soon_as_upload_ends(self):
+        first, second = self.claim(), self.claim()
+        self.assertIsNone(self.claim())
+
+        on_vps1 = first if first.profile.vps_id == self.vps.id else second
+        on_vps1.release_locks()
+
+        # The freed slot on VPS 1 is taken by the profile there that is not on cooldown
+        third = self.claim()
+        self.assertIsNotNone(third)
+        self.assertEqual(third.profile.vps_id, self.vps.id)
+        self.assertNotEqual(third.profile.id, on_vps1.profile.id)
+
+    def test_cancel_gives_back_slot_lock_and_reservation(self):
+        claim = self.claim()
+        profile_id = claim.profile.id
+        claim.cancel()
+        p = TikTokProfile.objects.get(id=profile_id)
+        self.assertEqual(p.videos_today, 0)
+        self.assertIsNone(p.last_upload_at)
+        self.assertFalse(vps_semaphore.is_profile_busy(str(profile_id)))
+        self.assertEqual(vps_semaphore.get_active_count(str(p.vps_id)), 0)

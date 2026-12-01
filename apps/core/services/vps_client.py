@@ -1,6 +1,10 @@
 """VPS client — calls the upload API on a VPS endpoint."""
 import requests
 
+# The VPS API answers only when the TikTok upload has finished, so this is the
+# longest a single upload can occupy a VPS slot.
+UPLOAD_TIMEOUT_SECONDS = 600
+
 
 def upload_to_vps(vps, profile_name, video_url):
     """
@@ -25,7 +29,7 @@ def upload_to_vps(vps, profile_name, video_url):
             f"{vps.api_endpoint}/api/upload-profile",
             json={"profile_name": profile_name, "video_url": video_url},
             headers=headers,
-            timeout=600,  # Allow up to 10 minutes for full 3-5 min VPS upload
+            timeout=UPLOAD_TIMEOUT_SECONDS,  # Allow up to 10 minutes for full 3-5 min VPS upload
         )
 
         response.raise_for_status()

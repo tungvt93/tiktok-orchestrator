@@ -26,6 +26,20 @@ end
 DEFAULT_HOLD_SECONDS = 600  # 10 minutes default hold time per slot
 
 
+def _default_hold_seconds() -> int:
+    """TTL of a slot / profile lock when the caller does not give one.
+
+    Callers release explicitly when the upload ends; the TTL only frees the
+    slot if a worker dies. It must outlive the longest possible upload,
+    otherwise the slot expires mid-upload and the VPS runs more profiles than
+    max_concurrent_uploads.
+    """
+    from apps.core.services.vps_client import UPLOAD_TIMEOUT_SECONDS
+
+    configured = getattr(settings, "VPS_SLOT_HOLD_SECONDS", DEFAULT_HOLD_SECONDS)
+    return max(int(configured), UPLOAD_TIMEOUT_SECONDS + 60)
+
+
 
 def _get_redis():
     """Get a Redis connection from the configured URL."""
@@ -56,7 +70,7 @@ def acquire(
         max_slots = getattr(settings, "VPS_MAX_CONCURRENT_UPLOADS", 1)
 
     if hold_seconds is None:
-        hold_seconds = getattr(settings, "VPS_SLOT_HOLD_SECONDS", DEFAULT_HOLD_SECONDS)
+        hold_seconds = _default_hold_seconds()
 
     token = uuid.uuid4().hex
     pattern = f"vps:{vps_id}:slot:*"
@@ -118,6 +132,20 @@ def get_active_count(vps_id: str) -> int:
         return 0
 
 
+def has_free_slot(vps_id: str, max_slots: int | None = None) -> bool:
+    """Cheap, non-binding check that a VPS is below its concurrency limit.
+
+    Only a hint for skipping full VPSes; acquire() remains the authority.
+    """
+    if max_slots is None:
+        max_slots = getattr(settings, "VPS_MAX_CONCURRENT_UPLOADS", 1)
+    try:
+        r = _get_redis()
+        return len(r.keys(f"vps:{vps_id}:slot:*")) < max_slots
+    except Exception:
+        return True
+
+
 def is_profile_busy(profile_id: str) -> bool:
     """Check if a TikTok profile is currently in an active upload session."""
     try:
@@ -130,7 +158,7 @@ def is_profile_busy(profile_id: str) -> bool:
 def acquire_profile_lock(profile_id: str, hold_seconds: int | None = None) -> bool:
     """Lock a TikTok profile during an active upload session."""
     if hold_seconds is None:
-        hold_seconds = getattr(settings, "VPS_SLOT_HOLD_SECONDS", DEFAULT_HOLD_SECONDS)
+        hold_seconds = _default_hold_seconds()
     try:
         r = _get_redis()
         key = f"profile:{profile_id}:busy"

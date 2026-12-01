@@ -5,31 +5,50 @@ from celery import shared_task
 from django.utils import timezone
 
 from apps.core.models.video import Video
-from apps.core.services.capacity import release_upload_slot
-from apps.core.services.distributor import find_best_profile
+from apps.core.services.config import get_config
+from apps.core.services.distributor import claim_upload_target
 from apps.core.services.vps_client import upload_to_vps
-from apps.core.services.vps_semaphore import acquire, release, acquire_profile_lock, release_profile_lock
 
 logger = logging.getLogger(__name__)
 
+# How often a waiting video checks for a free upload slot.
+WAIT_POLL_SECONDS = 10
+# How long a video without a topic waits between checks.
+TOPIC_POLL_SECONDS = 30
 
-@shared_task(bind=True, max_retries=30, default_retry_delay=30)
-def distribute_video(self, video_id, tried_profile_ids=None):
+
+def _max_wait_seconds() -> int:
+    """Longest a video may wait for a slot before it is marked FAILED."""
+    from django.conf import settings
+
+    default = getattr(settings, "DISTRIBUTE_MAX_WAIT_MINUTES", 180)
+    return int(get_config("distribute_max_wait_minutes", default)) * 60
+
+
+@shared_task(bind=True, max_retries=None)
+def distribute_video(self, video_id, tried_profile_ids=None, wait_started_at=None):
     """
-    Distribute a video to the best available TikTok profile.
+    Distribute a video to a TikTok profile that can upload right now.
 
-    Retry strategy:
-    - max_retries=30, default_retry_delay=30 (30 seconds)
-    - Total retry window: 30 × 30s = 15 minutes
-    - Each retry excludes previously failed profile IDs
+    Waiting strategy:
+    - If no profile can upload now (VPS slots full, cooldown, limits), the task
+      re-checks every WAIT_POLL_SECONDS, so the video starts within seconds of
+      a slot being freed.
+    - Waiting is bounded by time, not by a retry count: after
+      DISTRIBUTE_MAX_WAIT_MINUTES the video is marked FAILED.
 
     Args:
         video_id: UUID string of the Video to distribute.
         tried_profile_ids: List of TikTokProfile UUID strings that have
                            already been tried and failed for this video.
+        wait_started_at: Unix timestamp of the first attempt (set automatically).
     """
     if tried_profile_ids is None:
         tried_profile_ids = []
+    if wait_started_at is None:
+        wait_started_at = timezone.now().timestamp()
+    waited = timezone.now().timestamp() - wait_started_at
+    retry_kwargs = {"tried_profile_ids": tried_profile_ids, "wait_started_at": wait_started_at}
 
     from django.db import transaction
 
@@ -44,9 +63,9 @@ def distribute_video(self, video_id, tried_profile_ids=None):
             # Prioritize video-specific topic (from manual scan) over channel default topic
             topic = video.topic or channel.topic
             if topic is None:
-                if self.request.retries >= self.max_retries:
+                if waited >= _max_wait_seconds():
                     video.status = Video.Status.FAILED
-                    video.error_log = "Video/Channel has no topic assigned after max retries"
+                    video.error_log = "Video/Channel has no topic assigned after max wait time"
                     video.save(update_fields=["status", "error_log"])
                     return
                 # We will raise retry outside the transaction or roll back
@@ -64,17 +83,20 @@ def distribute_video(self, video_id, tried_profile_ids=None):
         return
 
     if raise_retry_topic:
-        raise self.retry(kwargs={"tried_profile_ids": tried_profile_ids})
+        raise self.retry(kwargs=retry_kwargs, countdown=TOPIC_POLL_SECONDS)
 
-    # Find AND reserve the best matching profile (profile + VPS daily limits checked atomically)
-    reservation = find_best_profile(topic, exclude_profile_ids=tried_profile_ids)
+    # Claim a profile that can upload right now: free VPS slot + profile lock +
+    # 24h-window reservation. Profiles on a full VPS are skipped.
+    claim = claim_upload_target(topic, exclude_profile_ids=tried_profile_ids)
 
-    if reservation is None:
-        # Reset status to PENDING before retrying
-        if self.request.retries >= self.max_retries:
+    if claim is None:
+        # Nothing can upload right now (every VPS full, or profiles on cooldown /
+        # at their limit). Poll again shortly so the video starts as soon as a
+        # slot frees up.
+        if waited >= _max_wait_seconds():
             video.status = Video.Status.FAILED
             video.error_log = (
-                f"No available profile after {self.max_retries} retries. "
+                f"No upload slot became available within {int(waited // 60)} minutes. "
                 f"Tried profile IDs: {tried_profile_ids}"
             )
             video.save(update_fields=["status", "error_log"])
@@ -82,46 +104,23 @@ def distribute_video(self, video_id, tried_profile_ids=None):
 
         video.status = Video.Status.PENDING
         video.save(update_fields=["status"])
-        raise self.retry(kwargs={"tried_profile_ids": tried_profile_ids})
+        raise self.retry(kwargs=retry_kwargs, countdown=WAIT_POLL_SECONDS)
 
-    profile = reservation.profile
+    profile = claim.profile
 
-    # Acquire VPS concurrency slot
-    vps_id = str(profile.vps.id)
-    profile_id = str(profile.id)
-    acquired, slot_token = acquire(vps_id, max_slots=profile.vps.max_concurrent_uploads)
-    if not acquired:
-        release_upload_slot(reservation)
-        logger.info("VPS %s at capacity, retrying in 60s for video %s.", vps_id, video.video_id)
-        video.status = Video.Status.PENDING
-        video.save(update_fields=["status"])
-        raise self.retry(kwargs={"tried_profile_ids": tried_profile_ids}, countdown=60)
-
-    # Lock profile to prevent simultaneous uploads on the same profile
-    if not acquire_profile_lock(profile_id):
-        release(vps_id, slot_token)
-        release_upload_slot(reservation)
-        logger.info("Profile %s busy, retrying in 30s for video %s.", profile.profile_name, video.video_id)
-        video.status = Video.Status.PENDING
-        video.save(update_fields=["status"])
-        raise self.retry(kwargs={"tried_profile_ids": tried_profile_ids}, countdown=30)
-
+    success, error = False, ""
     try:
         success, error = upload_to_vps(
             profile.vps,
             profile.profile_name,
             video.video_url,
         )
-    except Exception as exc:
-        release(vps_id, slot_token)
-        release_profile_lock(profile_id)
-        release_upload_slot(reservation)
-        raise exc
-
-    if not success:
-        release(vps_id, slot_token)
-        release_profile_lock(profile_id)
-        release_upload_slot(reservation)
+    finally:
+        # Free the VPS slot the moment the upload ends so the next waiting video can start.
+        if success:
+            claim.release_locks()
+        else:
+            claim.cancel()
 
     if success:
         # Counters were already incremented by reserve_upload_slot(); only mark the video.
