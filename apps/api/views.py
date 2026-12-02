@@ -43,17 +43,14 @@ def webhook_video(request):
         # Fallback to payload if network fails
         is_short = data.get("is_short", False)
 
-    # Get or create YouTubeChannel
-    # Auto-assign the first available Topic (or default to None if no Topic exists)
-    from apps.core.models.topic import Topic
-    default_topic = Topic.objects.first()
-
+    # Get or create YouTubeChannel. A new channel is created without a topic;
+    # the topic is assigned manually (or with assign_youtube_topics).
     channel, _ = YouTubeChannel.objects.get_or_create(
         channel_id=channel_id,
         defaults={
             "name": channel_id,
             "channel_url": f"https://youtube.com/channel/{channel_id}",
-            "topic": default_topic,
+            "topic": None,
         },
     )
 
