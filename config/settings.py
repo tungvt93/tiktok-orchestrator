@@ -118,7 +118,7 @@ UPLOAD_COOLDOWN_MINUTES = config("UPLOAD_COOLDOWN_MINUTES", default=10, cast=int
 VPS_SLOT_HOLD_SECONDS = config("VPS_SLOT_HOLD_SECONDS", default=300, cast=int)
 VPS_MAX_CONCURRENT_UPLOADS = config("VPS_MAX_CONCURRENT_UPLOADS", default=3, cast=int)
 # Longest a webhook video waits for a free upload slot before it is marked FAILED
-DISTRIBUTE_MAX_WAIT_MINUTES = config("DISTRIBUTE_MAX_WAIT_MINUTES", default=180, cast=int)
+DISTRIBUTE_MAX_WAIT_MINUTES = config("DISTRIBUTE_MAX_WAIT_MINUTES", default=1440, cast=int)  # 24h: covers a full profile window
 ORCHESTRATOR_URL = config("ORCHESTRATOR_URL", default="http://127.0.0.1:8000")
 
 # Media files (downloads)

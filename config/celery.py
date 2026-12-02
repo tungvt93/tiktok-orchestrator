@@ -33,6 +33,10 @@ app.conf.beat_schedule = {
         "task": "apps.core.tasks.reset.cleanup_r2_daily",
         "schedule": crontab(hour=0, minute=6),
     },
+    "dispatch-pending-videos": {
+        "task": "apps.core.tasks.distribute.dispatch_pending",
+        "schedule": 30.0,  # safety net: start waiting videos even if no upload just finished
+    },
     "check-daily-shorts-distribution": {
         "task": "apps.core.tasks.shorts_batch.check_and_run_daily_shorts_distribution",
         "schedule": crontab(minute="*"),  # Run every minute to match scheduled upload_time
