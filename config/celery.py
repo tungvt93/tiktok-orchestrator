@@ -17,6 +17,7 @@ app.conf.imports = (
     "apps.core.tasks.fetch_videos",
     "apps.core.tasks.local_batch",
     "apps.core.tasks.shorts_batch",
+    "apps.core.tasks.monitoring",
 )
 
 # Periodic tasks (Celery Beat)
@@ -32,6 +33,11 @@ app.conf.beat_schedule = {
     "cleanup-r2-daily": {
         "task": "apps.core.tasks.reset.cleanup_r2_daily",
         "schedule": crontab(hour=0, minute=6),
+    },
+    "check-stale-profiles-morning": {
+        "task": "apps.core.tasks.monitoring.check_stale_profiles",
+        # 01:00 UTC = 08:00 Vietnam time (UTC+7); CELERY_TIMEZONE is UTC
+        "schedule": crontab(hour=1, minute=0),
     },
     "dispatch-pending-videos": {
         "task": "apps.core.tasks.distribute.dispatch_pending",

@@ -14,20 +14,17 @@ release_upload_slot() if the upload does not succeed.
 """
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 
-from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
 from apps.core.models.tiktok_profile import TikTokProfile
-from apps.core.services.config import get_config
 
 logger = logging.getLogger(__name__)
 
 REASON_OK = "ok"
 REASON_INACTIVE = "inactive"
-REASON_COOLDOWN = "cooldown"
 REASON_PROFILE_LIMIT = "profile_limit"
 
 
@@ -38,19 +35,15 @@ class Reservation:
     previous_window_started_at: datetime | None
 
 
-def _cooldown_minutes() -> int:
-    return int(get_config("upload_cooldown_minutes", settings.UPLOAD_COOLDOWN_MINUTES))
-
-
-def reserve_upload_slot(profile_id, *, bypass_cooldown: bool = False):
+def reserve_upload_slot(profile_id):
     """Atomically check and reserve one upload slot in the profile's 24h window.
 
     Locks the profile row, so concurrent reservations for the same profile are
     serialized. If no window is open, this upload opens one (its time is the
-    window start). Returns (Reservation | None, reason).
+    window start). There is no cooldown between uploads.
+    Returns (Reservation | None, reason).
     """
     now = timezone.now()
-    cutoff = now - timedelta(minutes=_cooldown_minutes())
 
     with transaction.atomic():
         profile = TikTokProfile.objects.select_for_update().select_related("vps").get(id=profile_id)
@@ -65,9 +58,6 @@ def reserve_upload_slot(profile_id, *, bypass_cooldown: bool = False):
 
         if profile.videos_today >= profile.daily_video_limit:
             return None, REASON_PROFILE_LIMIT
-
-        if not bypass_cooldown and profile.last_upload_at is not None and profile.last_upload_at > cutoff:
-            return None, REASON_COOLDOWN
 
         previous_last = profile.last_upload_at
         previous_window = profile.window_started_at

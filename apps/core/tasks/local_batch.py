@@ -7,7 +7,6 @@ from django.utils import timezone
 
 from apps.core.models.local_batch import LocalBatchJob, LocalBatchVideo
 from apps.core.services.capacity import (
-    REASON_COOLDOWN,
     REASON_INACTIVE,
     REASON_PROFILE_LIMIT,
     release_upload_slot,
@@ -95,17 +94,11 @@ def upload_and_distribute_local_video(self, local_video_id: str):
 
     profile = local_video.assigned_profile
     vps = profile.vps
-    bypass_cooldown = getattr(job.topic, "bypass_cooldown", False)
 
     # ── Step 0: Reserve a slot BEFORE any upload work ────────────────────
-    # Checks profile daily limit, VPS daily limit and cooldown atomically.
-    reservation, reason = reserve_upload_slot(profile.id, bypass_cooldown=bypass_cooldown)
+    # Checks the profile's 24h limit atomically.
+    reservation, reason = reserve_upload_slot(profile.id)
     if reservation is None:
-        if reason == REASON_COOLDOWN:
-            logger.info("Profile %s on cooldown, retrying in 60s for local_video %s.", profile.profile_name, local_video_id)
-            local_video.status = LocalBatchVideo.Status.PENDING
-            local_video.save(update_fields=["status"])
-            raise self.retry(countdown=60, max_retries=20)
         local_video.status = LocalBatchVideo.Status.FAILED
         local_video.error_log = _RESERVE_FAILURE_MESSAGES.get(reason, f"Không thể phân bổ slot ({reason})")
         local_video.save(update_fields=["status", "error_log"])

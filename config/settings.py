@@ -114,7 +114,6 @@ R2_BUCKET_NAME = config("R2_BUCKET_NAME", default="tiktok-clips")
 R2_PUBLIC_DOMAIN = config("R2_PUBLIC_DOMAIN", default="")
 
 # Application Settings
-UPLOAD_COOLDOWN_MINUTES = config("UPLOAD_COOLDOWN_MINUTES", default=10, cast=int)
 VPS_SLOT_HOLD_SECONDS = config("VPS_SLOT_HOLD_SECONDS", default=300, cast=int)
 VPS_MAX_CONCURRENT_UPLOADS = config("VPS_MAX_CONCURRENT_UPLOADS", default=3, cast=int)
 # Longest a webhook video waits for a free upload slot before it is marked FAILED

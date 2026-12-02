@@ -34,8 +34,7 @@ class DeleteActionMixin:
 @admin.register(Topic)
 class TopicAdmin(DeleteActionMixin, admin.ModelAdmin):
     list_per_page = 20
-    list_display = ["name", "slug", "bypass_cooldown", "channel_count", "profile_count", "created_at", "delete_button"]
-    list_editable = ["bypass_cooldown"]
+    list_display = ["name", "slug", "channel_count", "profile_count", "created_at", "delete_button"]
     search_fields = ["name", "slug"]
     prepopulated_fields = {"slug": ("name",)}
 
@@ -224,7 +223,7 @@ class TikTokProfileAdmin(DeleteActionMixin, admin.ModelAdmin):
     list_display = [
         "profile_name", "topic", "vps", "is_active", "is_beta",
         "daily_video_limit", "capacity_status", "window_resets_at",
-        "last_upload_at", "created_at", "delete_button"
+        "last_upload_display", "created_at", "delete_button"
     ]
     list_filter = ["is_active", "is_beta", "topic", "vps"]
     search_fields = ["profile_name"]
@@ -306,6 +305,46 @@ class TikTokProfileAdmin(DeleteActionMixin, admin.ModelAdmin):
             return "— (chưa upload)"
         from django.utils import timezone
         return timezone.localtime(resets).strftime("%d/%m %H:%M")
+
+    def get_queryset(self, request):
+        from apps.core.services.monitoring import last_upload_expression
+        return super().get_queryset(request).annotate(last_upload=last_upload_expression())
+
+    @admin.display(description="Upload gần nhất", ordering="last_upload")
+    def last_upload_display(self, obj):
+        from django.utils import timezone
+        from django.utils.html import format_html
+        from apps.core.services.monitoring import is_stale
+
+        if obj.last_upload is None:
+            text = "chưa upload"
+        else:
+            text = timezone.localtime(obj.last_upload).strftime("%d/%m %H:%M")
+        if obj.is_active and is_stale(obj.last_upload):
+            return format_html(
+                '<span style="background:#dc2626;color:#fff;padding:2px 6px;border-radius:4px;font-weight:600;">🔴 {}</span>',
+                text,
+            )
+        return text
+
+    def changelist_view(self, request, extra_context=None):
+        from django.contrib import messages
+        from django.utils.html import format_html
+        from apps.core.services.monitoring import stale_profiles
+
+        stale = stale_profiles()
+        if stale:
+            names = ", ".join(p.profile_name for p in stale[:30])
+            more = f" (và {len(stale) - 30} profile khác)" if len(stale) > 30 else ""
+            self.message_user(
+                request,
+                format_html(
+                    "🔴 {} profile không upload quá 24h: {}{}",
+                    len(stale), names, more,
+                ),
+                level=messages.ERROR,
+            )
+        return super().changelist_view(request, extra_context=extra_context)
 
     @admin.action(description="Reset cửa sổ 24h về 0 cho profile đã chọn")
     def reset_daily_counters(self, request, queryset):

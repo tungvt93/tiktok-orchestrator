@@ -249,7 +249,7 @@ def distribute_shorts_profile_queue(self, job_id: str, profile_id: str, video_id
         # Reserve a daily slot (profile + VPS limits) BEFORE uploading.
         # If the daily limit is reached, stop this queue: the remaining videos stay READY
         # and are picked up by the next day's plan.
-        reservation, reason = reserve_upload_slot(profile.id, bypass_cooldown=True)
+        reservation, reason = reserve_upload_slot(profile.id)
         if reservation is None:
             logger.info("Daily limit/inactive (%s) for profile %s; leaving remaining videos READY.",
                         reason, profile.profile_name)

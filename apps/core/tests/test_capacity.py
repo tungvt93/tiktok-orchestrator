@@ -13,7 +13,6 @@ from apps.core.models.topic import Topic
 from apps.core.models.vps import VPS
 from apps.core.services import vps_semaphore
 from apps.core.services.capacity import (
-    REASON_COOLDOWN,
     REASON_OK,
     REASON_PROFILE_LIMIT,
     expire_closed_windows,
@@ -45,7 +44,7 @@ class CapacityTestBase(TestCase):
 class WindowTests(CapacityTestBase):
     def test_first_upload_opens_window(self):
         before = timezone.now()
-        res, reason = reserve_upload_slot(self.p1.id, bypass_cooldown=True)
+        res, reason = reserve_upload_slot(self.p1.id)
         self.assertEqual(reason, REASON_OK)
         p = self.reload(self.p1)
         self.assertIsNotNone(p.window_started_at)
@@ -57,7 +56,7 @@ class WindowTests(CapacityTestBase):
         self.p1.window_started_at = timezone.now() - timedelta(hours=1)
         self.p1.videos_today = 3
         self.p1.save()
-        res, reason = reserve_upload_slot(self.p1.id, bypass_cooldown=True)
+        res, reason = reserve_upload_slot(self.p1.id)
         self.assertIsNone(res)
         self.assertEqual(reason, REASON_PROFILE_LIMIT)
 
@@ -69,7 +68,7 @@ class WindowTests(CapacityTestBase):
         self.p1.save()
         self.assertEqual(self.reload(self.p1).remaining_in_window(), 3)
 
-        res, reason = reserve_upload_slot(self.p1.id, bypass_cooldown=True)
+        res, reason = reserve_upload_slot(self.p1.id)
         self.assertEqual(reason, REASON_OK)
         p = self.reload(self.p1)
         self.assertEqual(p.videos_today, 1)
@@ -84,10 +83,10 @@ class WindowTests(CapacityTestBase):
         p = self.reload(self.p1)
         self.assertEqual(p.window_resets_at(), opened + timedelta(hours=24))
         self.assertEqual(p.remaining_in_window(), 0)
-        self.assertEqual(reserve_upload_slot(self.p1.id, bypass_cooldown=True)[1], REASON_PROFILE_LIMIT)
+        self.assertEqual(reserve_upload_slot(self.p1.id)[1], REASON_PROFILE_LIMIT)
 
     def test_release_resets_window_when_no_uploads_left(self):
-        res, _ = reserve_upload_slot(self.p1.id, bypass_cooldown=True)
+        res, _ = reserve_upload_slot(self.p1.id)
         release_upload_slot(res)
         p = self.reload(self.p1)
         self.assertEqual(p.videos_today, 0)
@@ -95,8 +94,8 @@ class WindowTests(CapacityTestBase):
         self.assertIsNone(p.last_upload_at)
 
     def test_release_keeps_window_when_other_uploads_remain(self):
-        res1, _ = reserve_upload_slot(self.p1.id, bypass_cooldown=True)
-        reserve_upload_slot(self.p1.id, bypass_cooldown=True)
+        res1, _ = reserve_upload_slot(self.p1.id)
+        reserve_upload_slot(self.p1.id)
         window = self.reload(self.p1).window_started_at
         release_upload_slot(res1)
         p = self.reload(self.p1)
@@ -117,20 +116,15 @@ class WindowTests(CapacityTestBase):
         self.assertEqual((p1.videos_today, p1.window_started_at), (0, None))
         self.assertEqual(p2.videos_today, 2)
 
-    def test_cooldown_blocks_unless_bypassed(self):
-        self.p1.last_upload_at = timezone.now() - timedelta(seconds=30)
-        self.p1.window_started_at = self.p1.last_upload_at
-        self.p1.videos_today = 1
-        self.p1.save()
-        res, reason = reserve_upload_slot(self.p1.id, bypass_cooldown=False)
-        self.assertIsNone(res)
-        self.assertEqual(reason, REASON_COOLDOWN)
-        self.assertEqual(reserve_upload_slot(self.p1.id, bypass_cooldown=True)[1], REASON_OK)
+    def test_no_cooldown_between_uploads(self):
+        # Right after an upload, the same profile can upload again while it has window capacity
+        self.assertEqual(reserve_upload_slot(self.p1.id)[1], REASON_OK)
+        self.assertEqual(reserve_upload_slot(self.p1.id)[1], REASON_OK)
 
     def test_inactive_profile_is_refused(self):
         self.p1.is_active = False
         self.p1.save()
-        self.assertIsNone(reserve_upload_slot(self.p1.id, bypass_cooldown=True)[0])
+        self.assertIsNone(reserve_upload_slot(self.p1.id)[0])
 
 
 class ConcurrencyPerVpsTests(CapacityTestBase):
@@ -166,7 +160,7 @@ class ConcurrencyPerVpsTests(CapacityTestBase):
 class PlannerTests(CapacityTestBase):
     def test_remaining_in_window_follows_profile_limit(self):
         self.assertEqual(self.reload(self.p1).remaining_in_window(), 3)
-        reserve_upload_slot(self.p1.id, bypass_cooldown=True)
+        reserve_upload_slot(self.p1.id)
         self.assertEqual(self.reload(self.p1).remaining_in_window(), 2)
 
     def test_topic_capacity_subtracts_pending_videos(self):
@@ -229,11 +223,10 @@ class ClaimUploadTargetTests(CapacityTestBase):
         on_vps1 = first if first.profile.vps_id == self.vps.id else second
         on_vps1.release_locks()
 
-        # The freed slot on VPS 1 is taken by the profile there that is not on cooldown
+        # The freed slot is usable again right away (no cooldown)
         third = self.claim()
         self.assertIsNotNone(third)
-        self.assertEqual(third.profile.vps_id, self.vps.id)
-        self.assertNotEqual(third.profile.id, on_vps1.profile.id)
+        self.assertEqual(vps_semaphore.get_active_count(str(third.profile.vps_id)), 1)
 
     def test_cancel_gives_back_slot_lock_and_reservation(self):
         claim = self.claim()
