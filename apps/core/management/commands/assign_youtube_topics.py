@@ -1,7 +1,7 @@
 """Assign TikTok groups (Topics) to YouTube channels that have no group yet.
 
 Steps:
-  1. Take YouTube channels with topic = NULL (ordered by name).
+  1. Take YouTube channels with topic = NULL, most videos first (then by name).
   2. Take TikTok profiles whose topic is not used by ANY YouTube channel,
      and collect their distinct topics (ordered by name).
   3. Pair them one-to-one: channel[i] gets topic[i]. Stops when either list runs out.
@@ -12,6 +12,7 @@ Usage:
 """
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.db.models import Count
 
 from apps.core.models import TikTokProfile, Topic, YouTubeChannel
 
@@ -29,8 +30,11 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         dry_run = options["dry_run"]
 
+        # Channels without a topic, the ones with the most videos first (tie-break by name)
         channels = list(
-            YouTubeChannel.objects.filter(topic__isnull=True).order_by("name")
+            YouTubeChannel.objects.filter(topic__isnull=True)
+            .annotate(video_total=Count("videos"))
+            .order_by("-video_total", "name")
         )
 
         used_topic_ids = set(
@@ -54,7 +58,9 @@ class Command(BaseCommand):
             return
 
         for channel, topic in pairs:
-            self.stdout.write(f"  {channel.name} ({channel.channel_id}) → {topic.name}")
+            self.stdout.write(
+                f"  {channel.name} ({channel.channel_id}, {channel.video_total} video) → {topic.name}"
+            )
 
         leftover_channels = channels[len(pairs):]
         leftover_topics = topics[len(pairs):]
