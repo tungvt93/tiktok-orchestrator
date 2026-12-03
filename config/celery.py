@@ -36,8 +36,7 @@ app.conf.beat_schedule = {
     },
     "check-stale-profiles-morning": {
         "task": "apps.core.tasks.monitoring.check_stale_profiles",
-        # 01:00 UTC = 08:00 Vietnam time (UTC+7); CELERY_TIMEZONE is UTC
-        "schedule": crontab(hour=1, minute=0),
+        "schedule": crontab(hour=8, minute=0),  # 08:00 Vietnam time (CELERY_TIMEZONE)
     },
     "dispatch-pending-videos": {
         "task": "apps.core.tasks.distribute.dispatch_pending",
