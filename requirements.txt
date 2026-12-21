@@ -1,7 +1,7 @@
 Django>=5.1,<5.2
 djangorestframework>=3.15,<3.16
-celery[redis]>=5.4,<5.5
-redis>=5.0,<5.1
+celery[redis]>=5.6,<5.7
+redis>=6.1,<6.5
 psycopg2-binary>=2.9,<3.0
 gunicorn>=22,<23
 python-decouple>=3.8,<3.9
