@@ -14,6 +14,9 @@ DEBUG = config("DEBUG", default=False, cast=bool)
 
 ALLOWED_HOSTS = config("ALLOWED_HOSTS", default="localhost,127.0.0.1", cast=Csv())
 
+# Full origins (scheme + host) allowed to POST forms, e.g. a Tailscale Funnel URL
+CSRF_TRUSTED_ORIGINS = config("CSRF_TRUSTED_ORIGINS", default="", cast=Csv())
+
 # Application definition
 INSTALLED_APPS = [
     "django.contrib.admin",
