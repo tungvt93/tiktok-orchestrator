@@ -16,7 +16,9 @@ New-Item -ItemType Directory -Force $Downloads | Out-Null
 # ---- Versions / download links (change here if a link stops working) ----
 $PythonUrl   = "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe"
 $PostgresUrl = "https://get.enterprisedb.com/postgresql/postgresql-16.4-1-windows-x64.exe"
-$RedisUrl    = "https://github.com/tporadowski/redis/releases/download/v5.0.14.1/Redis-x64-5.0.14.1.msi"
+# Celery 5.6 / kombu 5.7 need Redis >= 6.2 (ZADD ... GT); tporadowski's Redis 5 is too old
+$RedisUrl    = "https://github.com/redis-windows/redis-windows/releases/download/8.12.2/Redis-8.12.2-Windows-x64-msys2-with-Service.zip"
+$RedisDir    = "C:\Redis"
 $FfmpegUrl   = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
 
 $PgDir    = "C:\Program Files\PostgreSQL\16"
@@ -135,16 +137,37 @@ if (Test-Path $PgAdminFile) {
 
 # ---------------------------------------------------------------------------
 Step "4/9 Redis (port 6379)"
-if (Get-Service -Name "Redis" -ErrorAction SilentlyContinue) {
+$svc = Get-CimInstance Win32_Service -Filter "Name='Redis'" -ErrorAction SilentlyContinue
+if ($svc -and $svc.PathName -notlike "*RedisService.exe*") {
+    # Old Redis 5 (tporadowski MSI) from an earlier run of this script: remove it
+    Warn "Removing old Redis service: $($svc.PathName)"
+    Stop-Service -Name "Redis" -Force -ErrorAction SilentlyContinue
+    $msi = Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+                         "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall" -ErrorAction SilentlyContinue |
+           Get-ItemProperty | Where-Object { $_.DisplayName -like "Redis*" -and $_.PSChildName -like "{*" }
+    foreach ($m in $msi) { Start-Process msiexec.exe -Wait -ArgumentList "/x $($m.PSChildName) /qn" }
+    if (Get-Service -Name "Redis" -ErrorAction SilentlyContinue) { sc.exe delete Redis | Out-Null; Start-Sleep 2 }
+    $svc = $null
+}
+if ($svc) {
     Ok "Redis service already installed"
 } else {
-    $f = Get-File $RedisUrl "redis.msi"
-    Start-Process msiexec.exe -Wait -ArgumentList "/i `"$f`" /qn ADD_INSTALLFOLDER_TO_PATH=1"
-    Ok "Installed Redis"
+    $f = Get-File $RedisUrl "redis8.zip"
+    $tmp = Join-Path $Downloads "redis-extract"
+    if (Test-Path $tmp) { Remove-Item -Recurse -Force $tmp }
+    Expand-Archive -Path $f -DestinationPath $tmp
+    $inner = Get-ChildItem $tmp -Directory | Select-Object -First 1
+    New-Item -ItemType Directory -Force "$RedisDir\data" | Out-Null
+    Copy-Item -Recurse -Force (Join-Path $inner.FullName "*") $RedisDir
+    & "$RedisDir\RedisService.exe" install -c "$RedisDir\redis.conf" --dir "$RedisDir\data" --port 6379 --start-mode auto
+    if (-not (Get-Service -Name "Redis" -ErrorAction SilentlyContinue)) { throw "Redis service install failed." }
+    Ok "Installed Redis 8 to $RedisDir"
 }
+Add-ToMachinePath $RedisDir
 Set-Service -Name "Redis" -StartupType Automatic
 Start-Service -Name "Redis"
-Ok "Redis service running"
+$ver = (& "$RedisDir\redis-cli.exe" -p 6379 INFO server | Select-String "redis_version") -replace "\s", ""
+Ok "Redis service running ($ver)"
 
 # ---------------------------------------------------------------------------
 Step "5/9 ffmpeg"
