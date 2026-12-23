@@ -77,8 +77,26 @@ class YouTubeChannelAdmin(DeleteActionMixin, admin.ModelAdmin):
         custom_urls = [
             path("scan-config/", self.admin_site.admin_view(self.scan_config_view), name="youtubechannel_scan_config"),
             path("import-csv/", self.admin_site.admin_view(self.import_csv_view), name="youtubechannel_import_csv"),
+            path(
+                "export-no-topic-csv/",
+                self.admin_site.admin_view(self.export_no_topic_csv_view),
+                name="youtubechannel_export_no_topic_csv",
+            ),
         ]
         return custom_urls + urls
+
+    def export_no_topic_csv_view(self, request):
+        from django.core.exceptions import PermissionDenied
+        from django.http import HttpResponse
+        from django.utils import timezone
+        from apps.core.services.channel_export import export_channels_without_topic_csv
+
+        if not self.has_view_permission(request):
+            raise PermissionDenied
+        filename = f"youtube-channels-chua-co-topic-{timezone.localtime():%Y%m%d-%H%M}.csv"
+        response = HttpResponse(export_channels_without_topic_csv(), content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        return response
 
     def import_csv_view(self, request):
         from django.http import HttpResponseRedirect
